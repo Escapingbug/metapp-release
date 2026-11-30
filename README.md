@@ -19,6 +19,8 @@
 
 ## 后续更新
 
+已安装 `0.1.0.0021` 的 NAS 可在线升级至 `0.1.0.0022`。升级沿用现有 Compose、`data`、`files`、Matrix 登录和设备配对。新建工作区支持独立的 Gateway 与客户端 Matrix 账号。已有工作区切换账号需要另行迁移。[0.1.0.0022 更新说明](https://github.com/Escapingbug/metapp-release/releases/tag/metapp-nas-gateway-v0.1.0.0022)
+
 在 Metapp 的设备软件设置中检查更新，打开普通更新会话。预置任务仍需你发送；Agent 仅准备已签名程序包，安装另行确认。后续常规 Gateway／SDK／Office 更新无需重新上传镜像；基础系统或模型运行环境的重大升级按当次说明处理。
 
 网页仍由 GitHub Pages 更新。在 App & help 的 Metapp 卡片检查并应用网页更新，无需先接受邀请。浏览器连接与 Malink 隔离，不复制或清除另一产品的登录。
