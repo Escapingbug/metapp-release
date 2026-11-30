@@ -20,13 +20,13 @@
 ## 后续更新
 
 已安装 21 版的 Linux amd64 NAS 可在原 `workstation` 容器终端升级至
-**22 修正版**。继续使用同一个 Docker 项目、Matrix 登录、设备配对和 Office
-资料。发布文件约 6.8 MiB，NAS 按锁文件安装 Gateway 依赖。Agent 由用户
-选装，升级可在未配置任何 AI 账号的情况下完成。
-[22 修正版与升级命令](gateway/UPGRADE-FROM-0021.md)
+**22 修正版（HaS 修复）**。已经安装 `0024` 的 NAS 同样可以升级。
+继续使用现有 Docker 项目、Matrix 登录、设备配对和 Office 资料。补丁包含
+约 8.4 MiB 的 HaS 运行器并复用现有模型，Gateway 依赖按锁文件安装。Agent 由
+用户选装，升级无需 AI 账号。
+[22 修正版 HaS 补丁与升级命令](gateway/UPGRADE-FROM-0021.md)
 
-修正版使用内部构建标识 `metapp-gateway-0.1.0.0024-amd64`。原 22 的
-已签名记录保留供追溯，稳定频道指向修正版。
+稳定频道当前指向 `metapp-gateway-0.1.0.0025-amd64`。
 
 网页仍由 GitHub Pages 更新。在 App & help 的 Metapp 卡片检查并应用网页更新，无需先接受邀请。浏览器连接与 Malink 隔离，不复制或清除另一产品的登录。
 
