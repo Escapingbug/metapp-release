@@ -19,11 +19,10 @@
 
 ## 后续更新
 
-已安装 21 版、`0024` 或 `0025` 的 Linux amd64 NAS 可在原
-`workstation` 容器终端升级至 `0026`。Gateway 自动发现已安装并配置的
-Agent，通过新会话选择。DeepSeek 使用持久化区里的 Harness 和 API Key，
-无需编辑 Compose。HaS 本地脱敏组件继续可用。
-[自动发现 Agent 与升级命令](gateway/UPGRADE-PROVIDER-DISCOVERY.md)
+Gateway `0027` 支持在网页的设备设置中准备并安装后续稳定版本。准备期间
+原 Gateway 继续工作。安装等当前任务结束后切换并检查连接。已安装 `0026`
+或更早版本的 Linux amd64 NAS，请在原 `workstation` 容器终端升级一次。
+[网页更新与首次升级命令](gateway/UPGRADE-WEB.md)
 
 网页仍由 GitHub Pages 更新。在 App & help 的 Metapp 卡片检查并应用网页更新，无需先接受邀请。浏览器连接与 Malink 隔离，不复制或清除另一产品的登录。
 

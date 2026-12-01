@@ -8,8 +8,8 @@
   "dockerZip": "https://github.com/Escapingbug/metapp-release/releases/download/metapp-nas-gateway-v0.1.0.0021/metapp-nas-gateway-0.1.0.0021-amd64.zip",
   "dockerZipSha256": "d6c24c8c19c5b404a9584273e3746b43aadc205845ffc134366c7c06f7499c27",
   "shape": "Static Pages frontend; NAS Gateway only; existing Matrix account; fresh independent data/files; no public Gateway ports.",
-  "frontendSourceRevision": "28bbebb9321a5ac2aa50c319018a718f9518becb",
-  "frontendBuildVersion": "20261201.100000-provider-discovery",
+  "frontendSourceRevision": "66dd790ba886a5637920564a6a0c3f801d09d191",
+  "frontendBuildVersion": "20261201.153000-pwa-nas-update",
   "browserApplicationId": "metapp",
   "gatewayProgramSha256": "570b202b4f0d77cf98fbebace1fd2e2febeb6525df1c90dadcb4a79d5d30b82c",
   "onlineUpdates": true,
@@ -18,5 +18,5 @@
   "malinkMainCommit": "f15a2cc1976b05d2a49cd99ce7fca1bd936c117a",
   "malinkIntegrationCommit": "7af6700b429688b22478bea4784508dd77ca40f6",
   "freshInstallRequiredFromV1": true,
-  "frontendMalinkIntegrationCommit": "9781653e61e955eaa18cb638eb619311081ffb6f"
+  "frontendMalinkIntegrationCommit": "a5ddb1155fb20ac7fe1e49ef0462779977823fb1"
 }
