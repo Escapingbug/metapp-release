@@ -2,8 +2,8 @@
   "url": "https://escapingbug.github.io/metapp-release/",
   "basePath": "/metapp-release/",
   "applicationId": "metapp",
-  "sourceRevision": "08160c6c5157c3bd110ee0b9236dfb6cd1506411",
-  "buildVersion": "20261203.074051-08160c6",
-  "builtAt": "2026-12-03T07:41:59.309Z",
+  "sourceRevision": "f2e9910ab4a6b5196962e480cc128ec625e73f41",
+  "buildVersion": "20261203.075334-f2e9910",
+  "builtAt": "2026-12-03T07:54:39.610Z",
   "architecture": "Static frontend; NAS Gateway connects through existing Matrix"
 }
