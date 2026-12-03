@@ -19,7 +19,7 @@
 
 ## 后续更新
 
-当前 Gateway 稳定版为 [0.1.0.0029](https://github.com/Escapingbug/metapp-release/releases/tag/metapp-nas-gateway-v0.1.0.0029)。
+当前 Gateway 稳定版为 [0.1.0.0030](https://github.com/Escapingbug/metapp-release/releases/tag/metapp-nas-gateway-v0.1.0.0030)。
 
 Gateway `0027` 支持在网页的设备设置中准备并安装后续稳定版本。准备期间
 原 Gateway 继续工作。安装等当前任务结束后切换并检查连接。已安装 `0026`
