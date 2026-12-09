@@ -22,16 +22,18 @@
   const HIDDEN = 'scout.lastHiddenDay';   // the last day the user hid him: he doesn't come in by himself that day
   const SIZE = 154, H = Math.round(SIZE * 235 / 260);
   const AWAY_MS = 250;   // a blur shorter than this (a quick switch) is not "in the background"
-  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
-  const save = (o) => { try { localStorage.setItem(KEY, JSON.stringify(Object.assign(load(), o))); } catch (e) { /* not kept */ } };
-  const get = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-  const put = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* not kept */ } };
+  /* the suite's settings (VO.settings, common/look.js); what can't be kept is forgotten with the page */
+  const get = (k) => (root.VO && root.VO.settings ? root.VO.settings.get(k) : null);
+  const put = (k, v) => { if (root.VO && root.VO.settings) root.VO.settings.set(k, v); };
+  const load = () => { try { return JSON.parse(get(KEY)) || {}; } catch (e) { return {}; } };
+  const save = (o) => put(KEY, JSON.stringify(Object.assign(load(), o)));
   /** the local date, 2026-10-11; days are only ever compared for equality, so a clock set back breaks nothing */
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 
   /* in when the app starts: not on a day the user hid him; otherwise once they have shown him, or by default
-     (but not on a phone or tablet, nor in an automated browser: UI checks) */
-  const wanted = () => get(HIDDEN) !== today() && (load().on === true || (!L.isMobile && !navigator.webdriver));
+     (but not on a phone or tablet, in an automated browser (UI checks) or in the lite edition, for its small screen
+     and memory) */
+  const wanted = () => get(HIDDEN) !== today() && (load().on === true || (!L.isMobile && !navigator.webdriver && !(window.VO && VO.host.lite)));
   let scout = null, on = wanted(), away = false, awayTimer = 0;   // away: the window is in the background
 
   const searchInput = () => ui.searchInput && ui.searchInput();
@@ -43,7 +45,7 @@
     const r = inp.getBoundingClientRect();
     scout.stop();
     scout.gestureAt(r.left + r.width / 2, r.top + r.height / 2);
-    scout.speak('Type what you want to do in Search commands, up there.');
+    scout.speak(L.t('Type what you want to do in Search commands, up there.'));
     inp.focus();
   }
   /* the welcome's choices; a command's only where the app has it */
@@ -62,7 +64,7 @@
   }
   function make() {
     scout = new L.Scout({
-      size: SIZE, label: 'Scout, the assistant. Click him for help; right-click for more.',
+      size: SIZE, label: L.t('Scout, the assistant. Click him for help; right-click for more.'),
       onclick: () => { if (scout.hidden) return; if (balloonOpen()) scout.stop(); else ask('What would you like to do?'); },
       onmenu: (x, y) => ui.openMenu([
         { label: '&Animate!', run: () => { scout.stop(); scout.animate(); } },
@@ -83,7 +85,7 @@
   function ask(text, wait) {
     if (!wait) scout.stop();
     const list = CHOICES.filter((c) => (c.cmd ? can(c.cmd) : !c.when || c.when()));
-    scout.ask(text, list.map((c) => ({ label: c.label, value: c }))).then((c) => {
+    scout.ask(L.t(text), list.map((c) => ({ label: L.t(c.label), value: c }))).then((c) => {
       if (!c) return;
       if (c.cmd) ui.exec(c.cmd);
       else if (c.run) c.run();
@@ -95,7 +97,8 @@
     if (get(GREETED) === today()) return '';
     put(GREETED, today());
     const h = new Date().getHours();
-    return (h >= 5 && h < 12 ? 'Good morning!' : h >= 12 && h < 18 ? 'Good afternoon!' : 'Good evening!') + ' I\'m Scout, your soon-to-be-AI assistant. For now, I mostly fetch.';
+    return h >= 5 && h < 12 ? L.t('Good morning! I\'m Scout, your soon-to-be-AI assistant. For now, I mostly fetch.')
+      : h >= 12 && h < 18 ? L.t('Good afternoon! I\'m Scout, your soon-to-be-AI assistant. For now, I mostly fetch.') : L.t('Good evening! I\'m Scout, your soon-to-be-AI assistant. For now, I mostly fetch.');
   }
 
   /** Bring him in. The first time today he waves (Greeting), introduces himself and asks what the user would like
@@ -108,7 +111,7 @@
     scout.play(asked || intro ? 'Greeting' : 'Show', { interrupt: true });
     if (!intro) return;
     scout.delay(900);
-    ask(intro + ' What would you like to do?', true);
+    ask(L.t('{0} What would you like to do?', intro), true);
   }
   /** He waves goodbye and drops through his mat, and stays away today; quiet: gone at once (hidden in another window). */
   function hide(quiet) {
@@ -193,8 +196,8 @@
   });
   addEventListener('resize', () => { if (scout) place(); });
   /* shown or hidden in another window */
-  addEventListener('storage', (e) => {
-    if ((e.key !== KEY && e.key !== HIDDEN) || wanted() === on) return;
+  if (root.VO && root.VO.settings) root.VO.settings.on((key) => {
+    if ((key !== KEY && key !== HIDDEN && key !== null) || wanted() === on) return;
     if (on) hide(true); else show(false);
   });
   /* in when the app has started */

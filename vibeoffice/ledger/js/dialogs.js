@@ -13,34 +13,22 @@
   const wb = () => G().wb;
   const tryRun = (fn) => { try { fn(); } catch (e) { A().error(e); } G().paint(); G().syncObjects(); ui.refresh(); };
   const num = (v, d) => { const x = parseFloat(String(v).replace(/,/g, '')); return isNaN(x) ? d : x; };
+  /** a list box (common ui.listBox) with Ledger's names: select(v), value() (null when nothing is chosen), index(),
+   *  ondbl; o.class keeps its height ('lbox short', 'lbox fnlist'…), o.translate 'no': its items are data */
   const list = (items, value, onPick, o) => {
-    /* a Windows-style list box */
-    const el = h('div', Object.assign({ class: 'lbox', role: 'listbox', tabindex: '0' }, o || {}));
-    let cur = -1;
-    const rows = items.map((it, i) => {
-      const [v, label] = Array.isArray(it) ? it : [it, it];
-      const r = h('div', { class: 'lbox-i', role: 'option', text: label });
-      r._v = v;
-      r.addEventListener('click', () => { set(i); if (onPick) onPick(v, i); });
-      r.addEventListener('dblclick', () => { if (el.ondbl) el.ondbl(v, i); });
-      el.appendChild(r);
-      return r;
-    });
-    const set = (i, scroll) => { if (rows[cur]) rows[cur].classList.remove('on'); cur = i; if (rows[cur]) { rows[cur].classList.add('on'); if (scroll !== false) rows[cur].scrollIntoView({ block: 'nearest' }); } };
-    el.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const n = Math.max(0, Math.min(rows.length - 1, cur + (e.key === 'ArrowDown' ? 1 : -1))); set(n); if (onPick) onPick(rows[n]._v, n); }
-    });
-    el.select = (v) => { const i = rows.findIndex((r) => String(r._v) === String(v)); set(i); return i; };
-    el.value = () => (rows[cur] ? rows[cur]._v : null);
-    el.index = () => cur;
-    if (value != null) setTimeout(() => el.select(value), 0);
+    o = o || {};
+    const el = ui.listBox(items, value, { cls: o.class || 'lbox', translate: o.translate, onChange: onPick ? (v, i) => onPick(v, i) : null, onDbl: (v, i) => { if (el.ondbl) el.ondbl(v, i); } });
+    el.select = (v) => { el.set(v); return el.index(); };
+    el.value = () => (el.index() >= 0 ? el.get() : null);
     return el;
   };
   D.list = list;
 
   /* ================================================================ Format Cells */
-  const CATS = ['General', 'Number', 'Currency', 'Accounting', 'Date', 'Time', 'Percentage', 'Fraction', 'Scientific', 'Text', 'Special', 'Custom'];
-  const SYMBOLS = [['$', '"$"'], ['€', '"€"'], ['£', '"£"'], ['¥', '"¥"'], ['None', '']];
+  /* the categories are also NF.category's names: English here, shown translated by list() */
+  /* [category, label]: the categories are also NF.category's names; three need their own words in some languages */
+  const CATS = [['General', L.N('General|number format')], L.N('Number'), L.N('Currency'), L.N('Accounting'), L.N('Date'), L.N('Time'), L.N('Percentage'), L.N('Fraction'), L.N('Scientific'), ['Text', L.N('Text|number format')], L.N('Special'), ['Custom', L.N('Custom|number format')]];
+  const SYMBOLS = [['$', '"$"'], ['€', '"€"'], ['£', '"£"'], ['¥', '"¥"'], [L.N('None'), '']];
   const DATE_TYPES = ['m/d/yyyy', 'dddd, mmmm dd, yyyy', 'm/d', 'm/d/yy', 'mm/dd/yy', 'd-mmm', 'd-mmm-yy', 'dd-mmm-yy', 'mmm-yy', 'mmmm-yy', 'mmmm d, yyyy', 'm/d/yy h:mm AM/PM', 'm/d/yy h:mm', 'mmmmm', 'mmmmm-yy', 'd-mmm-yyyy'];
   const TIME_TYPES = ['h:mm:ss AM/PM', 'h:mm', 'h:mm AM/PM', 'h:mm:ss', 'mm:ss.0', '[h]:mm:ss', 'm/d/yy h:mm AM/PM', 'm/d/yy h:mm'];
   const FRACTIONS = [['# ?/?', 'Up to one digit (1/4)'], ['# ??/??', 'Up to two digits (21/25)'], ['# ???/???', 'Up to three digits (312/943)'], ['# ?/2', 'As halves (1/2)'], ['# ?/4', 'As quarters (2/4)'], ['# ?/8', 'As eighths (4/8)'], ['# ??/16', 'As sixteenths (8/16)'], ['# ?/10', 'As tenths (3/10)'], ['# ??/100', 'As hundredths (30/100)']];
@@ -78,7 +66,7 @@
     /* ---------- Number ---------- */
     const an = analyse(out.nf);
     const numBody = h('div', { class: 'fc-num' });
-    const sample = h('div', { class: 'fc-sample' });
+    const sample = h('div', { class: 'fc-sample', translate: 'no' });
     const opts = h('div', { class: 'fc-opts' });
     const desc = h('div', { class: 'fc-desc' });
     const showSample = () => { let t = ''; try { t = v == null ? '' : NF.format(out.nf, v, { date1904: w.date1904 }).text; } catch (e) { t = ''; } sample.textContent = t; };
@@ -89,7 +77,7 @@
       opts.textContent = '';
       const c = catState;
       const decSpin = (d, fn) => ui.spin({ value: d, min: 0, max: 30, step: 1, dec: 0, onChange: (x) => fn(Math.round(x)) });
-      if (c === 'General') { desc.textContent = 'General format cells have no specific number format.'; if (fromUser) setCode('General'); }
+      if (c === 'General') { desc.textContent = L.t('General format cells have no specific number format.'); if (fromUser) setCode('General'); }
       else if (c === 'Number') {
         let dec = an.cat === 'Number' ? an.dec : 2, sep = an.cat === 'Number' ? an.sep : false, neg = an.cat === 'Number' ? an.neg : 0;
         const negList = list([0, 1, 2, 3].map((k) => [k, k]), neg, (k) => { neg = k; upd(); }, { class: 'lbox short' });
@@ -97,7 +85,7 @@
         const upd = () => { setCode(numCode(dec, sep, neg)); drawNeg(); };
         opts.append(ui.field('&Decimal places:', decSpin(dec, (x) => { dec = x; upd(); })), ui.check('&Use 1000 Separator (,)', sep, (x) => { sep = x; upd(); }), h('label', { text: 'Negative numbers:' }), negList);
         drawNeg();
-        desc.textContent = 'Number is used for general display of numbers. Currency and Accounting offer specialized formatting for monetary value.';
+        desc.textContent = L.t('Number is used for general display of numbers. Currency and Accounting offer specialized formatting for monetary value.');
         if (fromUser) upd();
       } else if (c === 'Currency') {
         let dec = an.cat === 'Currency' ? an.dec : 2, sym = an.cat === 'Currency' ? an.sym : '"$"', neg = an.cat === 'Currency' ? an.neg : 3;
@@ -106,36 +94,36 @@
         const upd = () => { setCode(curCode(dec, sym, neg)); drawNeg(); };
         opts.append(ui.field('&Decimal places:', decSpin(dec, (x) => { dec = x; upd(); })), ui.field('&Symbol:', ui.select(SYMBOLS.map(([l, cde]) => [cde, l]), sym, (x) => { sym = x; upd(); })), h('label', { text: 'Negative numbers:' }), negList);
         drawNeg();
-        desc.textContent = 'Currency formats are used for general monetary values. Use Accounting formats to align decimal points in a column.';
+        desc.textContent = L.t('Currency formats are used for general monetary values. Use Accounting formats to align decimal points in a column.');
         if (fromUser) upd();
       } else if (c === 'Accounting') {
         let dec = an.cat === 'Accounting' ? an.dec : 2, sym = an.cat === 'Accounting' ? an.sym : '"$"';
         const upd = () => setCode(accCode(dec, sym));
         opts.append(ui.field('&Decimal places:', decSpin(dec, (x) => { dec = x; upd(); })), ui.field('&Symbol:', ui.select(SYMBOLS.map(([l, cde]) => [cde, l]), sym, (x) => { sym = x; upd(); })));
-        desc.textContent = 'Accounting formats line up the currency symbols and decimal points in a column.';
+        desc.textContent = L.t('Accounting formats line up the currency symbols and decimal points in a column.');
         if (fromUser) upd();
       } else if (c === 'Date' || c === 'Time') {
         const types = c === 'Date' ? DATE_TYPES : TIME_TYPES;
         const sv = typeof v === 'number' ? v : 37329.5649;
-        const lb = list(types.map((t) => [t, (t === 'm/d/yyyy' || t === 'h:mm:ss AM/PM' ? '*' : '') + NF.text(t, sv, { date1904: w.date1904 })]), types.includes(out.nf) ? out.nf : null, (t) => setCode(t));
-        opts.append(h('label', { text: '&Type:'.replace('&', '') }), lb, ui.field('&Locale (location):', ui.select(['English (United States)'], 'English (United States)')));
-        desc.textContent = c === 'Date' ? 'Date formats display date and time serial numbers as date values. Formats that begin with an asterisk (*) respond to changes in regional date and time settings.' : 'Time formats display date and time serial numbers as time values.';
+        const lb = list(types.map((t) => [t, (t === 'm/d/yyyy' || t === 'h:mm:ss AM/PM' ? '*' : '') + NF.text(t, sv, { date1904: w.date1904 })]), types.includes(out.nf) ? out.nf : null, (t) => setCode(t), { translate: 'no' });
+        opts.append(h('label', { text: 'Type:' }), lb, ui.field('&Locale (location):', ui.select([['en-US', 'English (United States)']], 'en-US')));
+        desc.textContent = c === 'Date' ? L.t('Date formats display date and time serial numbers as date values. Formats that begin with an asterisk (*) respond to changes in regional date and time settings.') : L.t('Time formats display date and time serial numbers as time values.');
         if (fromUser && !types.includes(out.nf)) { setCode(types[0]); lb.select(types[0]); }
       } else if (c === 'Percentage' || c === 'Scientific') {
         let dec = an.cat === c ? an.dec : 2;
         const upd = () => setCode(c === 'Percentage' ? '0' + (dec ? '.' + '0'.repeat(dec) : '') + '%' : '0' + (dec ? '.' + '0'.repeat(dec) : '') + 'E+00');
         opts.append(ui.field('&Decimal places:', decSpin(dec, (x) => { dec = x; upd(); })));
-        desc.textContent = c === 'Percentage' ? 'Percentage formats multiply the cell value by 100 and display the result with a percent symbol.' : '';
+        desc.textContent = c === 'Percentage' ? L.t('Percentage formats multiply the cell value by 100 and display the result with a percent symbol.') : '';
         if (fromUser) upd();
       } else if (c === 'Fraction') {
         const lb = list(FRACTIONS, FRACTIONS.some((f) => f[0] === out.nf) ? out.nf : null, (t) => setCode(t));
         opts.append(h('label', { text: 'Type:' }), lb);
         if (fromUser && !FRACTIONS.some((f) => f[0] === out.nf)) { setCode(FRACTIONS[0][0]); lb.select(FRACTIONS[0][0]); }
-      } else if (c === 'Text') { desc.textContent = 'Text format cells are treated as text even when a number is in the cell. The cell is displayed exactly as entered.'; if (fromUser) setCode('@'); }
+      } else if (c === 'Text') { desc.textContent = L.t('Text format cells are treated as text even when a number is in the cell. The cell is displayed exactly as entered.'); if (fromUser) setCode('@'); }
       else if (c === 'Special') {
         const lb = list(SPECIAL, SPECIAL.some((f) => f[0] === out.nf) ? out.nf : null, (t) => setCode(t));
-        opts.append(h('label', { text: 'Type:' }), lb, ui.field('&Locale (location):', ui.select(['English (United States)'], 'English (United States)')));
-        desc.textContent = 'Special formats are useful for tracking list and database values.';
+        opts.append(h('label', { text: 'Type:' }), lb, ui.field('&Locale (location):', ui.select([['en-US', 'English (United States)']], 'en-US')));
+        desc.textContent = L.t('Special formats are useful for tracking list and database values.');
         if (fromUser && !SPECIAL.some((f) => f[0] === out.nf)) { setCode(SPECIAL[0][0]); lb.select(SPECIAL[0][0]); }
       } else {
         const used = new Set();
@@ -143,7 +131,7 @@
         const codes = ['General', '0', '0.00', '#,##0', '#,##0.00', '#,##0_);(#,##0)', '#,##0_);[Red](#,##0)', '#,##0.00_);(#,##0.00)', '#,##0.00_);[Red](#,##0.00)', '"$"#,##0_);\\("$"#,##0\\)', '"$"#,##0_);[Red]\\("$"#,##0\\)', '"$"#,##0.00_);\\("$"#,##0.00\\)', '"$"#,##0.00_);[Red]\\("$"#,##0.00\\)', '0%', '0.00%', '0.00E+00', '##0.0E+0', '# ?/?', '# ??/??', 'm/d/yyyy', 'd-mmm-yy', 'd-mmm', 'mmm-yy', 'h:mm AM/PM', 'h:mm:ss AM/PM', 'h:mm', 'h:mm:ss', 'm/d/yyyy h:mm', 'mm:ss', 'mm:ss.0', '@', '[h]:mm:ss', NF.BUILTIN[41], NF.BUILTIN[42], NF.BUILTIN[43], NF.BUILTIN[44]];
         for (const u of used) if (!codes.includes(u)) codes.push(u);
         const inp = h('input', { type: 'text', value: out.nf, style: 'width:100%' });
-        const lb = list(codes, codes.includes(out.nf) ? out.nf : null, (t) => { inp.value = t; setCode(t); });
+        const lb = list(codes, codes.includes(out.nf) ? out.nf : null, (t) => { inp.value = t; setCode(t); }, { translate: 'no' });
         inp.addEventListener('input', () => { try { NF.parse(inp.value); setCode(inp.value || 'General'); } catch (e) { /* keep */ } });
         const del = ui.button('&Delete', () => {
           const code = lb.value();
@@ -153,7 +141,7 @@
           drawOpts(false);
         });
         opts.append(ui.field('&Type:', inp), lb, h('div', { class: 'row' }, del));
-        desc.textContent = 'Type the number format code, using one of the existing codes as a starting point.';
+        desc.textContent = L.t('Type the number format code, using one of the existing codes as a starting point.');
         if (fromUser && !changed.nf) setCode(out.nf);
       }
     }
@@ -167,13 +155,13 @@
     const indent = ui.spin({ value: al.indent || 0, min: 0, max: 15, step: 1, dec: 0, onChange: (x) => { al.indent = Math.round(x) || undefined; changed.align = true; } });
     indent.setDisabled(!/left|right|distributed/.test(al.h || ''));
     const rot0 = al.rot === 255 ? 0 : al.rot > 90 ? 90 - al.rot : al.rot || 0;
-    const rotSpin = ui.spin({ value: rot0, min: -90, max: 90, step: 1, dec: 0, unit: ' Degrees', onChange: (x) => { const d = Math.round(x); al.rot = d < 0 ? 90 - d : d || undefined; vert.classList.remove('on'); changed.align = true; drawDial(); } });
-    const vert = h('button', { type: 'button', class: 'fc-vert' + (al.rot === 255 ? ' on' : ''), html: 'T<br>e<br>x<br>t' });
+    const rotSpin = ui.spin({ value: rot0, min: -90, max: 90, step: 1, dec: 0, fmt: (x) => L.t('{0} Degrees', Math.round(x)), onChange: (x) => { const d = Math.round(x); al.rot = d < 0 ? 90 - d : d || undefined; vert.classList.remove('on'); changed.align = true; drawDial(); } });
+    const vert = h('button', { type: 'button', class: 'fc-vert' + (al.rot === 255 ? ' on' : ''), html: Array.from(L.t('Text')).map(L.esc).join('<br>') });
     vert.addEventListener('click', () => { const on = !vert.classList.contains('on'); vert.classList.toggle('on', on); al.rot = on ? 255 : undefined; changed.align = true; drawDial(); });
     const dial = h('div', { class: 'fc-dial' });
     const drawDial = () => {
       const deg = al.rot === 255 ? 0 : al.rot > 90 ? 90 - al.rot : al.rot || 0;
-      dial.innerHTML = `<svg width="110" height="130" viewBox="0 0 110 130">${Array.from({ length: 13 }, (_, i) => { const a = (-90 + i * 15) * Math.PI / 180; return `<circle cx="${20 + 70 * Math.cos(a)}" cy="${65 - 70 * Math.sin(a)}" r="${i % 6 === 0 ? 2.5 : 1.5}" fill="${i % 6 === 0 ? '#000' : '#888'}"/>`; }).join('')}<line x1="20" y1="65" x2="${20 + 64 * Math.cos(deg * Math.PI / 180)}" y2="${65 - 64 * Math.sin(deg * Math.PI / 180)}" stroke="#c00" stroke-width="1.5"/><text x="26" y="69" font-size="11" transform="rotate(${-deg} 20 65)" fill="${al.rot === 255 ? '#aaa' : '#000'}">Text —</text></svg>`;
+      dial.innerHTML = `<svg width="110" height="130" viewBox="0 0 110 130">${Array.from({ length: 13 }, (_, i) => { const a = (-90 + i * 15) * Math.PI / 180; return `<circle cx="${20 + 70 * Math.cos(a)}" cy="${65 - 70 * Math.sin(a)}" r="${i % 6 === 0 ? 2.5 : 1.5}" fill="${i % 6 === 0 ? '#000' : '#888'}"/>`; }).join('')}<line x1="20" y1="65" x2="${20 + 64 * Math.cos(deg * Math.PI / 180)}" y2="${65 - 64 * Math.sin(deg * Math.PI / 180)}" stroke="#c00" stroke-width="1.5"/><text x="26" y="69" font-size="11" transform="rotate(${-deg} 20 65)" fill="${al.rot === 255 ? '#aaa' : '#000'}">${L.esc(L.t('Text'))} —</text></svg>`;
     };
     dial.addEventListener('click', (e) => { const r = dial.getBoundingClientRect(); const x = e.clientX - r.left - 20, y = 65 - (e.clientY - r.top); let d = Math.round(Math.atan2(y, Math.max(0, x)) * 180 / Math.PI); d = Math.max(-90, Math.min(90, d)); rotSpin.set(d); al.rot = d < 0 ? 90 - d : d || undefined; vert.classList.remove('on'); changed.align = true; drawDial(); });
     drawDial();
@@ -187,19 +175,15 @@
       ui.group('Orientation', h('div', { class: 'row' }, vert, dial), ui.field('', rotSpin)));
     /* ---------- Font ---------- */
     const f = out.font;
-    const fontName = h('input', { type: 'text', value: LY.fontName(w, f), style: 'width:100%' });
-    const fontList = list(L.FONT_LIST, LY.fontName(w, f), (x) => { fontName.value = x; f.name = x; delete f.scheme; changed.font = true; prev(); }, { class: 'lbox short' });
-    fontName.addEventListener('input', () => { f.name = fontName.value; delete f.scheme; changed.font = true; prev(); });
-    const styles = [['r', 'Regular'], ['i', 'Italic'], ['b', 'Bold'], ['bi', 'Bold Italic']];
+    /* the three lists with a box above each, as in Excel (common ui.listBox): picking or typing changes the font */
+    const fontList = ui.listBox(L.FONT_LIST, LY.fontName(w, f), { input: true, height: 96, id: 'fc-font', translate: 'no', onChange: (x) => { if (!String(x).trim()) return; f.name = String(x); delete f.scheme; changed.font = true; prev(); } });
+    const styles = [['r', L.N('Regular')], ['i', L.N('Italic')], ['b', L.N('Bold')], ['bi', L.N('Bold Italic')]];
     const curStyle = (f.b ? 'b' : '') + (f.i ? 'i' : '') || 'r';
-    const styleList = list(styles, curStyle, (x) => { f.b = /b/.test(x) || undefined; f.i = /i/.test(x) || undefined; changed.font = true; prev(); }, { class: 'lbox short' });
-    const sizeIn = h('input', { type: 'text', value: String(f.sz || 10), style: 'width:100%' });
-    const sizeList = list(L.SIZE_LIST, f.sz || 10, (x) => { sizeIn.value = x; f.sz = +x; changed.font = true; prev(); }, { class: 'lbox short' });
-    sizeIn.addEventListener('input', () => { const x = num(sizeIn.value, null); if (x >= 1 && x <= 409) { f.sz = x; changed.font = true; prev(); } });
+    const styleList = ui.listBox(styles, curStyle, { input: true, height: 96, id: 'fc-style', onChange: (x) => { if (!/^(r|i|b|bi)$/.test(x)) return; f.b = /b/.test(x) || undefined; f.i = /i/.test(x) || undefined; changed.font = true; prev(); } });
+    const sizeList = ui.listBox(L.SIZE_LIST.map(String), String(f.sz || 10), { input: true, height: 96, id: 'fc-size', translate: 'no', onChange: (x) => { const n = num(x, null); if (n >= 1 && n <= 409) { f.sz = n; changed.font = true; prev(); } } });
     const uSel = ui.select([['none', 'None'], ['single', 'Single'], ['double', 'Double'], ['singleAccounting', 'Single Accounting'], ['doubleAccounting', 'Double Accounting']], f.u || 'none', (x) => { f.u = x === 'none' ? undefined : x; changed.font = true; prev(); });
-    const fcol = h('button', { type: 'button', class: 'swatch-btn wide', style: `background:${M.colorHex(w, f.color, '#000000')}` }, h('span', { text: f.color && !f.color.auto ? '' : 'Automatic' }), h('span', { class: 'dd-arrow' }));
-    fcol.addEventListener('click', () => ui.colorMenu(fcol, { mode: 'font', grid: true }, (c) => { if (c.auto) { f.color = undefined; fcol.style.background = '#000'; fcol.firstChild.textContent = 'Automatic'; } else if (typeof c === 'string') { f.color = M.rgb(c); fcol.style.background = c; fcol.firstChild.textContent = ''; } changed.font = true; prev(); }));
-    const normal = ui.check('&Normal font', false, (x) => { if (x) { Object.keys(f).forEach((k) => delete f[k]); Object.assign(f, JSON.parse(JSON.stringify(w.styles.get(0).font))); fontName.value = LY.fontName(w, f); sizeIn.value = f.sz; changed.font = true; prev(); } });
+    const fcol = ui.colorButton(f.color && !f.color.auto ? M.colorHex(w, f.color, '#000000') : 'auto', { mode: 'font', grid: true, onChange: (c) => { f.color = c === 'auto' ? undefined : M.rgb(c); changed.font = true; prev(); } });
+    const normal = ui.check('&Normal font', false, (x) => { if (x) { Object.keys(f).forEach((k) => delete f[k]); Object.assign(f, JSON.parse(JSON.stringify(w.styles.get(0).font))); fontList.set(LY.fontName(w, f)); sizeList.set(String(f.sz)); styleList.set((f.b ? 'b' : '') + (f.i ? 'i' : '') || 'r'); changed.font = true; prev(); } });
     const fprev = h('div', { class: 'fc-fprev', text: 'AaBbCcYyZz' });
     function prev() {
       fprev.style.font = LY.cssFont(Object.assign({}, f, { name: LY.fontName(w, f) }), 1.3);
@@ -210,7 +194,7 @@
     }
     prev();
     const fontBody = h('div', { class: 'fc-font' },
-      h('div', { class: 'fc-f3' }, h('div', { class: 'col' }, h('label', { text: 'Font:' }), fontName, fontList), h('div', { class: 'col' }, h('label', { text: 'Font style:' }), styleList), h('div', { class: 'col' }, h('label', { text: 'Size:' }), sizeIn, sizeList)),
+      h('div', { class: 'fc-f3' }, h('div', { class: 'col' }, h('label', { for: 'fc-font', html: ui.ampHTML('&Font:') }), fontList), h('div', { class: 'col' }, h('label', { for: 'fc-style', html: ui.ampHTML('Font st&yle:') }), styleList), h('div', { class: 'col' }, h('label', { for: 'fc-size', html: ui.ampHTML('&Size:') }), sizeList)),
       h('div', { class: 'row', style: 'gap:12px;align-items:flex-end' }, ui.field('&Underline:', uSel), ui.field('&Color:', fcol), normal),
       h('div', { class: 'row', style: 'gap:12px;align-items:stretch' },
         ui.group('Effects', ui.check('Stri&kethrough', !!f.strike, (x) => { f.strike = x || undefined; changed.font = true; prev(); }), ui.check('Sup&erscript', f.vert === 'superscript', (x) => { f.vert = x ? 'superscript' : undefined; changed.font = true; prev(); }), ui.check('Su&bscript', f.vert === 'subscript', (x) => { f.vert = x ? 'subscript' : undefined; changed.font = true; prev(); })),
@@ -226,19 +210,19 @@
     const LINES = ['hair', 'dotted', 'dashDotDot', 'dashDot', 'dashed', 'thin', 'mediumDashDotDot', 'slantDashDot', 'mediumDashDot', 'mediumDashed', 'medium', 'thick', 'double'];
     const lineBox = h('div', { class: 'fc-lines' });
     const lineSvg = (k) => { const w2 = 52, y = 7; const dash = { hair: '1 1', dotted: '2 2', dashDotDot: '6 2 2 2 2 2', dashDot: '6 2 2 2', dashed: '4 2', mediumDashDotDot: '6 2 2 2 2 2', slantDashDot: '8 2 3 2', mediumDashDot: '6 2 2 2', mediumDashed: '6 3' }[k] || ''; const sw = /medium|slant/.test(k) ? 2 : k === 'thick' ? 3 : 1; return k === 'double' ? `<svg width="${w2}" height="14"><line x1="2" y1="5" x2="${w2 - 2}" y2="5" stroke="#000"/><line x1="2" y1="9" x2="${w2 - 2}" y2="9" stroke="#000"/></svg>` : `<svg width="${w2}" height="14"><line x1="2" y1="${y}" x2="${w2 - 2}" y2="${y}" stroke="#000" stroke-width="${sw}" ${dash ? `stroke-dasharray="${dash}"` : ''}/></svg>`; };
-    for (const k of ['none'].concat(LINES)) { const b = h('button', { type: 'button', class: 'fc-line' + (k === 'thin' ? ' on' : ''), html: k === 'none' ? '<span style="font-size:10px">None</span>' : lineSvg(k), 'aria-label': k }); b.addEventListener('click', () => { L.$$('.fc-line', lineBox).forEach((x) => x.classList.remove('on')); b.classList.add('on'); line = k === 'none' ? null : Object.assign({}, line || {}, { style: k }); }); lineBox.appendChild(b); }
+    const LINE_NAMES = { none: L.N('None'), hair: L.N('Hairline'), dotted: L.N('Dotted'), dashDotDot: 'Dash dot dot', dashDot: 'Dash dot', dashed: L.N('Dashed'), thin: L.N('Thin'), mediumDashDotDot: 'Medium dash dot dot', slantDashDot: 'Slanted dash dot', mediumDashDot: 'Medium dash dot', mediumDashed: 'Medium dashed', medium: L.N('Medium'), thick: L.N('Thick'), double: L.N('Double') };
+    for (const k of ['none'].concat(LINES)) { const b = h('button', { type: 'button', class: 'fc-line' + (k === 'thin' ? ' on' : ''), html: k === 'none' ? `<span style="font-size:10px">${L.esc(L.t('None'))}</span>` : lineSvg(k), 'aria-label': LINE_NAMES[k] }); b.addEventListener('click', () => { L.$$('.fc-line', lineBox).forEach((x) => x.classList.remove('on')); b.classList.add('on'); line = k === 'none' ? null : Object.assign({}, line || {}, { style: k }); }); lineBox.appendChild(b); }
     let lineColor = null;
-    const lcol = h('button', { type: 'button', class: 'swatch-btn wide', style: 'background:#000' }, h('span', { text: 'Automatic' }), h('span', { class: 'dd-arrow' }));
-    lcol.addEventListener('click', () => ui.colorMenu(lcol, { mode: 'font', grid: true }, (c) => { if (c.auto) { lineColor = null; lcol.style.background = '#000'; lcol.firstChild.textContent = 'Automatic'; } else if (typeof c === 'string') { lineColor = M.rgb(c); lcol.style.background = c; lcol.firstChild.textContent = ''; } }));
+    const lcol = ui.colorButton('auto', { mode: 'font', grid: true, onChange: (c) => { lineColor = c === 'auto' ? null : M.rgb(c); } });
     const prevBox = h('div', { class: 'fc-bprev' });
     const curLine = () => (line ? Object.assign({ style: line.style }, lineColor ? { color: lineColor } : {}) : null);
     const toggle = (k) => { const cur = edges[k]; const ln = curLine(); edges[k] = cur && ln && cur.style === ln.style && JSON.stringify(cur.color || null) === JSON.stringify(ln.color || null) ? null : ln; touched[k] = true; drawB(); };
     function drawB() {
-      const W2 = 150, H2 = 110, x0 = 15, y0 = 10, x1 = W2 - 15, y1 = H2 - 10, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      const W2 = 150, H2 = 110, x0 = 15, y0 = 10, x1 = W2 - 15, y1 = H2 - 10, mx = (x0 + x1) / 2, my = (y0 + y1) / 2, word = L.esc(L.t('Text'));
       const ln = (e, xa, ya, xb, yb) => { if (!e) return ''; const c = M.colorHex(w, e.color, '#000000'); const sw = /medium|slant/.test(e.style) ? 2 : e.style === 'thick' ? 3 : 1; const dash = /dash|dot|hair/i.test(e.style) ? 'stroke-dasharray="3 2"' : ''; return e.style === 'double' ? `<line x1="${xa}" y1="${ya}" x2="${xb}" y2="${yb}" stroke="${c}" stroke-width="3"/><line x1="${xa}" y1="${ya}" x2="${xb}" y2="${yb}" stroke="#fff" stroke-width="1"/>` : `<line x1="${xa}" y1="${ya}" x2="${xb}" y2="${yb}" stroke="${c}" stroke-width="${sw}" ${dash}/>`; };
       prevBox.innerHTML = `<svg width="${W2}" height="${H2}" viewBox="0 0 ${W2} ${H2}"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="#fff"/>` +
         ['M' + x0 + ',' + (y0 - 6) + 'v4', 'M' + (x0 - 6) + ',' + y0 + 'h4', 'M' + x1 + ',' + (y0 - 6) + 'v4', 'M' + (x1 + 2) + ',' + y0 + 'h4', 'M' + x0 + ',' + (y1 + 2) + 'v4', 'M' + (x0 - 6) + ',' + y1 + 'h4', 'M' + x1 + ',' + (y1 + 2) + 'v4', 'M' + (x1 + 2) + ',' + y1 + 'h4'].map((d) => `<path d="${d}" stroke="#888"/>`).join('') +
-        `<text x="${multiC ? (x0 + mx) / 2 : mx}" y="${multiR ? (y0 + my) / 2 + 4 : my + 4}" font-size="11" text-anchor="middle" fill="#666">Text</text>` + (multiC ? `<text x="${(mx + x1) / 2}" y="${multiR ? (y0 + my) / 2 + 4 : my + 4}" font-size="11" text-anchor="middle" fill="#666">Text</text>` : '') + (multiR ? `<text x="${multiC ? (x0 + mx) / 2 : mx}" y="${(my + y1) / 2 + 4}" font-size="11" text-anchor="middle" fill="#666">Text</text>` : '') +
+        `<text x="${multiC ? (x0 + mx) / 2 : mx}" y="${multiR ? (y0 + my) / 2 + 4 : my + 4}" font-size="11" text-anchor="middle" fill="#666">${word}</text>` + (multiC ? `<text x="${(mx + x1) / 2}" y="${multiR ? (y0 + my) / 2 + 4 : my + 4}" font-size="11" text-anchor="middle" fill="#666">${word}</text>` : '') + (multiR ? `<text x="${multiC ? (x0 + mx) / 2 : mx}" y="${(my + y1) / 2 + 4}" font-size="11" text-anchor="middle" fill="#666">${word}</text>` : '') +
         ln(edges.top, x0, y0, x1, y0) + ln(edges.bottom, x0, y1, x1, y1) + ln(edges.left, x0, y0, x0, y1) + ln(edges.right, x1, y0, x1, y1) + (multiR ? ln(edges.insideH, x0, my, x1, my) : '') + (multiC ? ln(edges.insideV, mx, y0, mx, y1) : '') + ln(edges.diagUp, x0, y1, x1, y0) + ln(edges.diagDown, x0, y0, x1, y1) + '</svg>';
     }
     prevBox.addEventListener('click', (e) => {
@@ -251,15 +235,15 @@
     });
     drawB();
     const bbtn = (k, icon, tip, en) => { const b = h('button', { type: 'button', class: 'fc-bb', html: L.icons.get(icon), 'data-tip': tip, 'aria-label': tip }); b.disabled = en === false; b.addEventListener('click', () => toggle(k)); return b; };
-    const preset = (label, icon, fn, en) => { const b = h('button', { type: 'button', class: 'fc-preset', html: L.icons.get(icon) + `<span>${label}</span>` }); b.disabled = en === false; b.addEventListener('click', fn); return b; };
+    const preset = (label, icon, fn, en) => { const b = h('button', { type: 'button', class: 'fc-preset', html: L.icons.get(icon) + `<span>${L.esc(L.t(label))}</span>` }); b.disabled = en === false; b.addEventListener('click', fn); return b; };
     const borderBody = h('div', { class: 'fc-border' },
       h('div', { class: 'col' }, h('label', { text: 'Presets' }), h('div', { class: 'row', style: 'gap:16px' },
-        preset('None', 'bordersNone', () => { for (const k in edges) { edges[k] = null; touched[k] = true; } drawB(); }),
-        preset('Outline', 'bordersOut', () => { for (const k of ['top', 'bottom', 'left', 'right']) { edges[k] = curLine(); touched[k] = true; } drawB(); }),
-        preset('Inside', 'bordersInside', () => { if (multiR) { edges.insideH = curLine(); touched.insideH = true; } if (multiC) { edges.insideV = curLine(); touched.insideV = true; } drawB(); }, multiR || multiC)),
+        preset(L.N('None'), 'bordersNone', () => { for (const k in edges) { edges[k] = null; touched[k] = true; } drawB(); }),
+        preset(L.N('Outline|border'), 'bordersOut', () => { for (const k of ['top', 'bottom', 'left', 'right']) { edges[k] = curLine(); touched[k] = true; } drawB(); }),
+        preset(L.N('Inside'), 'bordersInside', () => { if (multiR) { edges.insideH = curLine(); touched.insideH = true; } if (multiC) { edges.insideV = curLine(); touched.insideV = true; } drawB(); }, multiR || multiC)),
       h('label', { text: 'Border' }),
-      h('div', { class: 'fc-bgrid' }, h('div', { class: 'col' }, bbtn('top', 'bordersTop', 'Top'), bbtn('insideH', 'bordersInsideH', 'Inside horizontal', multiR), bbtn('bottom', 'bordersBottom', 'Bottom')), prevBox),
-      h('div', { class: 'row', style: 'gap:4px;margin-left:34px' }, bbtn('diagUp', 'bordersDiagUp', 'Diagonal up'), bbtn('left', 'bordersLeft', 'Left'), bbtn('insideV', 'bordersInsideV', 'Inside vertical', multiC), bbtn('right', 'bordersRight', 'Right'), bbtn('diagDown', 'bordersDiagDown', 'Diagonal down')),
+      h('div', { class: 'fc-bgrid' }, h('div', { class: 'col' }, bbtn('top', 'bordersTop', L.N('Top')), bbtn('insideH', 'bordersInsideH', 'Inside horizontal', multiR), bbtn('bottom', 'bordersBottom', L.N('Bottom'))), prevBox),
+      h('div', { class: 'row', style: 'gap:4px;margin-left:34px' }, bbtn('diagUp', 'bordersDiagUp', 'Diagonal up'), bbtn('left', 'bordersLeft', L.N('Left')), bbtn('insideV', 'bordersInsideV', 'Inside vertical', multiC), bbtn('right', 'bordersRight', L.N('Right')), bbtn('diagDown', 'bordersDiagDown', 'Diagonal down')),
       h('div', { class: 'hint', text: 'The selected border style can be applied by clicking the presets, preview diagram or the buttons above.' })),
       ui.group('Line', h('label', { text: 'Style:' }), lineBox, ui.field('&Color:', lcol)));
     /* ---------- Patterns ---------- */
@@ -272,17 +256,20 @@
     const pal = h('div', { class: 'fc-pal' });
     pal.appendChild(h('button', { type: 'button', class: 'cp-wide', text: 'No Color', onclick: () => { fillColor = null; changed.fill = true; showP(); } }));
     const grid = h('div', { class: 'cp-grid' });
-    for (const c of L.color.STANDARD) grid.appendChild(h('button', { type: 'button', class: 'cp-sw', style: `background:${c}`, 'aria-label': c, 'data-tip': ui.colorName(c), onclick: () => { fillColor = c; changed.fill = true; showP(); } }));
+    for (const c of L.color.STANDARD) grid.appendChild(h('button', { type: 'button', class: 'cp-sw', style: `background:${c}`, 'aria-label': ui.colorName(c), 'data-tip': ui.colorName(c), onclick: () => { fillColor = c; changed.fill = true; showP(); } }));
     pal.appendChild(grid);
     const PATTERNS = ['solid', 'darkGray', 'mediumGray', 'lightGray', 'gray125', 'gray0625', 'darkHorizontal', 'darkVertical', 'darkDown', 'darkUp', 'darkGrid', 'darkTrellis', 'lightHorizontal', 'lightVertical', 'lightDown', 'lightUp', 'lightGrid', 'lightTrellis'];
+    /* each pattern's name, as Excel's tips name them */
+    const PAT_NAMES = { solid: L.N('Solid|pattern'), darkGray: L.N('75% Gray'), mediumGray: L.N('50% Gray'), lightGray: L.N('25% Gray'), gray125: L.N('12.5% Gray'), gray0625: L.N('6.25% Gray'), darkHorizontal: 'Horizontal Stripe', darkVertical: 'Vertical Stripe', darkDown: 'Reverse Diagonal Stripe', darkUp: 'Diagonal Stripe', darkGrid: 'Diagonal Crosshatch', darkTrellis: 'Thick Diagonal Crosshatch',
+      lightHorizontal: 'Thin Horizontal Stripe', lightVertical: 'Thin Vertical Stripe', lightDown: 'Thin Reverse Diagonal Stripe', lightUp: 'Thin Diagonal Stripe', lightGrid: 'Thin Horizontal Crosshatch', lightTrellis: 'Thin Diagonal Crosshatch' };
     const patBtn = h('button', { type: 'button', class: 'swatch-btn wide', text: 'Pattern' }, h('span', { class: 'dd-arrow' }));
     patBtn.addEventListener('click', () => {
       const r = patBtn.getBoundingClientRect();
       ui.openMenu([{ custom: (close) => {
         const g2 = h('div', { class: 'pat-grid' });
-        for (const p of PATTERNS) { const b = h('button', { type: 'button', style: `background:#fff url("${patternURL(p, '#000', '#fff')}")`, 'aria-label': p, 'data-tip': p }); b.addEventListener('click', () => { close(); pattern = p === 'solid' ? null : p; changed.fill = true; showP(); }); g2.appendChild(b); }
+        for (const p of PATTERNS) { const b = h('button', { type: 'button', style: `background:#fff url("${patternURL(p, '#000', '#fff')}")`, 'aria-label': PAT_NAMES[p], 'data-tip': PAT_NAMES[p], 'data-pattern': p }); b.addEventListener('click', () => { close(); pattern = p === 'solid' ? null : p; changed.fill = true; showP(); }); g2.appendChild(b); }
         const g3 = h('div', { class: 'cp-grid' });
-        for (const c of L.color.STANDARD) g3.appendChild(h('button', { type: 'button', class: 'cp-sw', style: `background:${c}`, 'aria-label': c, onclick: () => { close(); patColor = c; changed.fill = true; showP(); } }));
+        for (const c of L.color.STANDARD) g3.appendChild(h('button', { type: 'button', class: 'cp-sw', style: `background:${c}`, 'aria-label': ui.colorName(c), 'data-tip': ui.colorName(c), onclick: () => { close(); patColor = c; changed.fill = true; showP(); } }));
         return h('div', null, g2, h('div', { class: 'cp-sep' }), h('div', { class: 'tp-note', text: 'Pattern color:' }), g3);
       } }], { left: r.left, bottom: r.bottom });
     });
@@ -292,7 +279,7 @@
     const pr = out.prot;
     const protBody = h('div', { class: 'col' }, ui.check('&Locked', pr.locked !== false, (x) => { pr.locked = x; changed.prot = true; }), ui.check('H&idden', !!pr.hidden, (x) => { pr.hidden = x || undefined; changed.prot = true; }),
       h('p', { class: 'hint', text: 'Locking cells or hiding formulas has no effect unless the worksheet is protected. To protect the worksheet, choose Protection from the Tools menu, and then choose Protect Sheet. A password is optional.' }));
-    const tabs = ui.tabs([{ label: 'Number', body: numBody }, { label: 'Alignment', body: alBody }, { label: 'Font', body: fontBody }, { label: 'Border', body: borderBody }, { label: 'Patterns', body: patBody }, { label: 'Protection', body: protBody }], tab || 0);
+    const tabs = ui.tabs([{ label: 'Number|Format Cells tab', body: numBody }, { label: 'Alignment', body: alBody }, { label: 'Font', body: fontBody }, { label: 'Border', body: borderBody }, { label: 'Patterns', body: patBody }, { label: 'Protection', body: protBody }], tab || 0);
     ui.dialog({
       title: target && target.title ? target.title : 'Format Cells', body: tabs, width: 520,
       buttons: [{ label: 'OK', primary: true, onClick: () => {
@@ -346,7 +333,7 @@
   /* ================================================================ rows, columns, cells */
   const sizeDialog = (title, label, value, min, max, apply) => {
     const inp = h('input', { type: 'text', value: String(value), style: 'width:80px' });
-    ui.dialog({ title, width: 260, body: ui.field(label, inp), buttons: [{ label: 'OK', primary: true, onClick: () => { const v = num(inp.value, NaN); if (!(v >= min && v <= max)) { ui.msg(`Enter a number between ${min} and ${max}.`, { icon: 'warn' }); return false; } tryRun(() => apply(v)); } }, { label: 'Cancel' }] });
+    ui.dialog({ title, width: 260, body: ui.field(label, inp), buttons: [{ label: 'OK', primary: true, onClick: () => { const v = num(inp.value, NaN); if (!(v >= min && v <= max)) { ui.msg(L.t('Enter a number between {0} and {1}.', min, max), { icon: 'warn' }); return false; } tryRun(() => apply(v)); } }, { label: 'Cancel' }] });
   };
   D.rowHeight = function () {
     const s = sh(), rows = A().selRows();
@@ -373,14 +360,14 @@
   };
   D.insertCells = function () {
     if (G().guardProtect('insertRows')) return;
-    shiftDialog('Insert', [['right', 'Shift cells r&ight'], ['down', 'Shift cells &down'], ['row', 'Entire &row'], ['col', 'Entire &column']], (k) => {
+    shiftDialog(L.N('Insert'), [['right', 'Shift cells r&ight'], ['down', 'Shift cells &down'], ['row', 'Entire &row'], ['col', 'Entire &column']], (k) => {
       if (k === 'row') A().insertLines('r'); else if (k === 'col') A().insertLines('c');
       else O.shiftCells(sh(), O.clip(sh(), G().range()), k, true);
     }, 'down');
   };
   D.deleteCells = function () {
     if (G().guardProtect('deleteRows')) return;
-    shiftDialog('Delete', [['left', 'Shift cells &left'], ['up', 'Shift cells &up'], ['row', 'Entire &row'], ['col', 'Entire &column']], (k) => {
+    shiftDialog(L.N('Delete'), [['left', 'Shift cells &left'], ['up', 'Shift cells &up'], ['row', 'Entire &row'], ['col', 'Entire &column']], (k) => {
       if (k === 'row') A().deleteLines('r'); else if (k === 'col') A().deleteLines('c');
       else O.shiftCells(sh(), O.clip(sh(), G().range()), k, false);
     });
@@ -394,7 +381,7 @@
 
   /* ================================================================ sheets */
   D.insertSheetDlg = function () {
-    const items = [['ws', 'Worksheet'], ['chart', 'Chart']].concat(Object.keys(L.panes.TEMPLATES).map((k) => ['tpl:' + k, L.panes.TEMPLATES[k].name]));
+    const items = [['ws', L.N('Worksheet')], ['chart', L.N('Chart')]].concat(Object.keys(L.panes.TEMPLATES).map((k) => ['tpl:' + k, L.panes.TEMPLATES[k].name]));
     let pick = 'ws';
     const lb = list(items, 'ws', (v) => { pick = v; });
     const d = ui.dialog({ title: 'Insert', width: 360, body: ui.tabs([{ label: 'General', body: h('div', { class: 'col' }, lb) }, { label: 'Spreadsheet Solutions', body: h('div', { class: 'tp-note', text: 'Templates are listed on the General tab.' }) }]), buttons: [{ label: 'OK', primary: true, onClick: () => go() }, { label: 'Cancel' }] });
@@ -409,7 +396,7 @@
         const w = wb();
         tryRun(() => {
           const s = O.addSheet(w, w.sheetByName(src.name) ? w.nextSheetName(src.name) : src.name, w.active);
-          O.structural(s, 'Insert', () => {
+          O.structural(s, L.N('Insert'), () => {
             const remap = new Map();
             const sid = (i) => { if (!i) return i; if (!remap.has(i)) remap.set(i, w.styles.add(JSON.parse(JSON.stringify(t.styles.get(i))))); return remap.get(i); };
             src.rows.forEach((row, r) => { if (row) row.cells.forEach((cl, c) => { if (cl) { const n = Object.assign({}, cl, { s: sid(cl.s) }); if (n.f != null) n.dirty = true; s.put(r, c, n); } }); });
@@ -428,9 +415,9 @@
     const books = A().books.map((b, i) => [i, b.name]);
     let book = A().cur, before = w.sheets.indexOf(sheets[0]) + 1, copy = false;
     const lb = h('div');
-    const drawList = () => { lb.textContent = ''; const tw = A().books[book].wb; lb.appendChild(list(tw.sheets.map((s, i) => [i, s.name]).concat([[tw.sheets.length, '(move to end)']]), Math.min(before, tw.sheets.length), (v) => { before = v; })); };
+    const drawList = () => { lb.textContent = ''; const tw = A().books[book].wb; lb.appendChild(list(tw.sheets.map((s, i) => [i, s.name]).concat([[tw.sheets.length, L.t('(move to end)')]]), Math.min(before, tw.sheets.length), (v) => { before = v; }, { translate: 'no' })); };
     drawList();
-    ui.dialog({ title: 'Move or Copy', width: 320, body: h('div', { class: 'col' }, h('div', { text: 'Move selected sheets' }), ui.field('&To book:', ui.select(books, book, (v) => { book = +v; before = A().books[book].wb.sheets.length; drawList(); })), h('label', { text: '&Before sheet:' }), lb, ui.check('&Create a copy', false, (v) => { copy = v; })),
+    ui.dialog({ title: 'Move or Copy', width: 320, body: h('div', { class: 'col' }, h('div', { text: 'Move selected sheets' }), ui.field('&To book:', ui.select(books, book, (v) => { book = +v; before = A().books[book].wb.sheets.length; drawList(); }, { translate: 'no' })), h('label', { text: '&Before sheet:' }), lb, ui.check('&Create a copy', false, (v) => { copy = v; })),
       buttons: [{ label: 'OK', primary: true, onClick: () => tryRun(() => {
         const tw = A().books[book].wb;
         if (tw === w) {
@@ -456,7 +443,7 @@
   D.unhideSheet = function () {
     const w = wb();
     const hidden = w.sheets.map((s, i) => [i, s]).filter(([, s]) => s.state === 'hidden');
-    const lb = list(hidden.map(([i, s]) => [i, s.name]), hidden.length ? hidden[0][0] : null);
+    const lb = list(hidden.map(([i, s]) => [i, s.name]), hidden.length ? hidden[0][0] : null, null, { translate: 'no' });
     const d = ui.dialog({ title: 'Unhide', width: 280, body: h('div', { class: 'col' }, h('label', { text: '&Unhide sheet:' }), lb), buttons: [{ label: 'OK', primary: true, onClick: () => go() }, { label: 'Cancel' }] });
     lb.ondbl = () => { d.close(0); go(); };
     function go() { const i = lb.value(); if (i == null) return; tryRun(() => { O.sheetProp(w, w.sheets[i], 'state', 'visible', 'Unhide Sheet'); w.active = i; A().renderTabs(); }); }
@@ -468,7 +455,7 @@
     const none = h('button', { type: 'button', class: 'cp-wide', text: 'No Color' });
     const mark = () => { L.$$('.cp-sw', grid).forEach((b) => b.classList.toggle('on', b.dataset.c === pick)); none.classList.toggle('on', !pick); };
     none.addEventListener('click', () => { pick = null; mark(); });
-    for (const c of L.color.STANDARD) { const b = h('button', { type: 'button', class: 'cp-sw', style: `background:${c}`, 'data-tip': ui.colorName(c), 'aria-label': c }); b.dataset.c = c; b.addEventListener('click', () => { pick = c; mark(); }); grid.appendChild(b); }
+    for (const c of L.color.STANDARD) { const b = h('button', { type: 'button', class: 'cp-sw', style: `background:${c}`, 'data-tip': ui.colorName(c), 'aria-label': ui.colorName(c) }); b.dataset.c = c; b.addEventListener('click', () => { pick = c; mark(); }); grid.appendChild(b); }
     mark();
     ui.dialog({ title: 'Format Tab Color', width: 260, body: h('div', { class: 'col' }, ui.group('Tab Color', none, grid)), buttons: [{ label: 'OK', primary: true, onClick: () => tryRun(() => { O.tx(w, 'Tab Color', () => { for (const s of sheets) O.sheetProp(w, s, 'tabColor', pick ? M.rgb(pick) : null); }); A().renderTabs(); }) }, { label: 'Cancel' }] });
   };
@@ -486,7 +473,7 @@
     optBox.hidden = !findState.more;
     const results = h('div', { class: 'fr-results', hidden: true });
     const status = h('div', { class: 'hint' });
-    const moreBtn = ui.button(findState.more ? 'Options <<' : 'Op&tions >>', () => { findState.more = !findState.more; optBox.hidden = !findState.more; moreBtn.textContent = findState.more ? 'Options <<' : 'Options >>'; });
+    const moreBtn = ui.button(findState.more ? 'Options <<' : 'Op&tions >>', () => { findState.more = !findState.more; optBox.hidden = !findState.more; moreBtn.innerHTML = ui.ampHTML(findState.more ? 'Options <<' : 'Op&tions >>'); });
     const sync = () => { findState.what = what.value; findState.with = withIn.value; };
     const query = () => { sync(); const selRg = G().range(); const multi = G().ranges().length > 1 || selRg.r1 !== selRg.r2 || selRg.c1 !== selRg.c2; return Object.assign({}, findState, { sheet: sh(), range: findState.within === 'sheet' && multi ? selRg : null }); };
     const goTo = (hit) => { const i = w.sheets.indexOf(hit.sh); if (i !== w.active) A().activateSheet(i); G().select(hit.r, hit.c); };
@@ -494,7 +481,7 @@
       const q = query();
       if (!q.what) return null;
       const hits = O.findAll(w, q);
-      if (!hits.length) { ui.msg(`Ledger cannot find the data you're searching for.`, { icon: 'info' }); return null; }
+      if (!hits.length) { ui.msg("Ledger cannot find the data you're searching for.", { icon: 'info' }); return null; }
       const s = G().sel(), cur = { si: w.active, r: s.r, c: s.c };
       const key = (x) => [w.sheets.indexOf(x.sh), q.by === 'cols' ? x.c : x.r, q.by === 'cols' ? x.r : x.c];
       const ck = [cur.si, q.by === 'cols' ? cur.c : cur.r, q.by === 'cols' ? cur.r : cur.c];
@@ -508,16 +495,16 @@
       const hits = O.findAll(w, q);
       results.hidden = false;
       results.textContent = '';
-      const tbl = h('table', { class: 'fr-table' }, h('tr', null, ...['Book', 'Sheet', 'Name', 'Cell', 'Value', 'Formula'].map((t) => h('th', { text: t }))));
+      const tbl = h('table', { class: 'fr-table' }, h('tr', null, ...[L.N('Book|workbook'), L.N('Sheet'), L.N('Name'), L.N('Cell'), L.N('Value'), L.N('Formula')].map((t) => h('th', { text: t }))));
       for (const x of hits.slice(0, 2000)) {
         const cl = x.sh.get(x.r, x.c);
         const nm = w.names.find((n) => { try { const a = F.parseRange(String(n.ref).split('!').pop().replace(/\$/g, '')); return a && M.rangeContains(a, x.r, x.c); } catch (e) { return false; } });
-        const tr = h('tr', null, h('td', { text: A().books[A().cur].name }), h('td', { text: x.sh.name }), h('td', { text: nm ? nm.name : '' }), h('td', { text: F.cellName(x.r, x.c, true, true) }), h('td', { text: L.csv.cellText(x.sh, x.r, x.c) }), h('td', { text: cl && cl.f != null ? '=' + F.display(cl.f) : '' }));
+        const tr = h('tr', null, h('td', { translate: 'no', text: A().books[A().cur].name }), h('td', { translate: 'no', text: x.sh.name }), h('td', { translate: 'no', text: nm ? nm.name : '' }), h('td', { translate: 'no', text: F.cellName(x.r, x.c, true, true) }), h('td', { translate: 'no', text: L.csv.cellText(x.sh, x.r, x.c) }), h('td', { translate: 'no', text: cl && cl.f != null ? '=' + F.display(cl.f) : '' }));
         tr.addEventListener('click', () => { L.$$('tr', tbl).forEach((t) => t.classList.remove('on')); tr.classList.add('on'); goTo(x); });
         tbl.appendChild(tr);
       }
       results.appendChild(tbl);
-      status.textContent = `${hits.length} cell(s) found`;
+      status.textContent = L.t('{0} cell(s) found', hits.length);
     };
     let tabsEl, d = null;
     const findTab = h('div', { class: 'col' }), repTab = h('div', { class: 'col' });
@@ -526,7 +513,7 @@
     d = ui.dialog({
       title: 'Find and Replace', width: 520, modeless: true, body: h('div', { class: 'col' }, tabsEl, results, status),
       buttons: [
-        { label: 'Replace &All', onClick: () => { const q = query(); const hits = O.findAll(w, Object.assign({}, q, { lookIn: 'formulas' })); tryRun(() => { const n = O.replaceAll(w, q, hits); ui.msg(`Ledger has completed its search and has made ${n} replacement${n === 1 ? '' : 's'}.`, { icon: 'info' }); }); return false; } },
+        { label: 'Replace &All', onClick: () => { const q = query(); const hits = O.findAll(w, Object.assign({}, q, { lookIn: 'formulas' })); tryRun(() => { const n = O.replaceAll(w, q, hits); ui.msg(n === 1 ? L.t('Ledger has completed its search and has made {0} replacement.', n) : L.t('Ledger has completed its search and has made {0} replacements.', n), { icon: 'info' }); }); return false; } },
         { label: '&Replace', onClick: () => { const q = query(); const s = G().sel(); const here = O.findAll(w, Object.assign({}, q, { lookIn: 'formulas', within: 'sheet', range: { r1: s.r, c1: s.c, r2: s.r, c2: s.c } })); if (here.length) tryRun(() => O.replaceAll(w, q, here)); findNext(false); return false; } },
         { label: 'F&ind All', onClick: () => { findAllBtn(); return false; } },
         { label: '&Find Next', primary: true, onClick: () => { findNext(false); return false; } },
@@ -543,14 +530,14 @@
     const w = wb();
     const names = w.names.filter((n) => !n.hidden && !/^_xlnm\./i.test(n.name) && (n.scope == null || n.scope === w.active)).map((n) => n.name).concat(w.tables.map((t) => t.name)).concat(A().lastGoTo || []);
     const ref = h('input', { type: 'text', style: 'width:100%' });
-    const lb = list(Array.from(new Set(names)), null, (v) => { ref.value = v; });
-    const d = ui.dialog({ title: 'Go To', width: 320, body: h('div', { class: 'col' }, h('label', { text: 'Go to:' }), lb, ui.field('&Reference:', ref)),
+    const lb = list(Array.from(new Set(names)), null, (v) => { ref.value = v; }, { translate: 'no' });
+    const d = ui.dialog({ title: 'Go To', width: 320, body: h('div', { class: 'col' }, h('label', { html: ui.ampHTML('&Go to:') }), lb, ui.field('&Reference:', ref)),
       buttons: [{ label: '&Special...', onClick: () => { d.close(null); D.goToSpecial(); return false; } }, { label: 'OK', primary: true, onClick: () => { if (!A().goToRef(ref.value.trim())) { ui.msg('Reference is not valid.', { icon: 'warn' }); return false; } } }, { label: 'Cancel' }] });
     lb.ondbl = (v) => { d.close(0); A().goToRef(v); };
   };
   D.goToSpecial = function () {
     const st = { kind: 'constants', types: { n: true, t: true, l: true, e: true }, arr: 'row' };
-    const sub = (k) => h('div', { class: 'gs-sub' }, ...[['n', 'Numbers'], ['t', 'Text'], ['l', 'Logicals'], ['e', 'Errors']].map(([t, l]) => ui.check(l, true, (v) => { st.types[t] = v; })));
+    const sub = (k) => h('div', { class: 'gs-sub' }, ...[['n', L.N('Numbers')], ['t', L.N('Text')], ['l', L.N('Logicals')], ['e', L.N('Errors')]].map(([t, l]) => ui.check(l, true, (v) => { st.types[t] = v; })));
     const r = (k, label, extra) => h('div', null, ui.radio('gts', label, k === 'constants', () => { st.kind = k; }), extra || null);
     const body = h('div', { class: 'gs-grid' },
       h('div', { class: 'col' }, r('comments', 'Co&mments'), r('constants', 'C&onstants'), r('formulas', '&Formulas', sub('f')), r('blanks', '&Blanks'), r('region', 'Current &region'), r('array', 'Current &array'), r('objects', 'O&bjects')),
@@ -603,7 +590,7 @@
     const what = [['all', '&All'], ['formulas', '&Formulas'], ['values', '&Values'], ['formats', 'Forma&ts'], ['comments', '&Comments'], ['validation', 'Validatio&n'], ['noBorders', 'All e&xcept borders'], ['colWidths', 'Column &widths'], ['formulasNF', 'Formulas and number f&ormats'], ['valuesNF', 'Values and number for&mats']];
     const ops = [['none', 'N&one'], ['add', 'A&dd'], ['sub', '&Subtract'], ['mul', 'M&ultiply'], ['div', 'D&ivide']];
     const half = (arr, name, key) => { const radios = arr.map(([k, l]) => ui.radio(name, l, k === st[key], () => { st[key] = k; })); const m = Math.ceil(radios.length / 2); return h('div', { class: 'ps-cols' }, h('div', { class: 'col' }, ...radios.slice(0, m)), h('div', { class: 'col' }, ...radios.slice(m))); };
-    ui.dialog({ title: 'Paste Special', width: 400, body: h('div', { class: 'col' }, ui.group('Paste', half(what, 'ps-what', 'what')), ui.group('Operation', half(ops, 'ps-op', 'op')), h('div', { class: 'row', style: 'gap:24px' }, ui.check('Skip &blanks', false, (v) => { st.skipBlanks = v; }), ui.check('Transpos&e', false, (v) => { st.transpose = v; }))),
+    ui.dialog({ title: 'Paste Special', width: 440, body: h('div', { class: 'col' }, ui.group('Paste', half(what, 'ps-what', 'what')), ui.group('Operation', half(ops, 'ps-op', 'op')), h('div', { class: 'row', style: 'gap:24px' }, ui.check('Skip &blanks', false, (v) => { st.skipBlanks = v; }), ui.check('Transpos&e', false, (v) => { st.transpose = v; }))),
       buttons: [{ label: 'Paste &Link', onClick: () => tryRun(() => L.clip.pasteInternal({ link: true })) }, { label: 'OK', primary: true, onClick: () => tryRun(() => L.clip.pasteInternal(st)) }, { label: 'Cancel' }] });
   };
 
@@ -651,11 +638,20 @@
   };
 
   /* ================================================================ Save As */
-  D.saveAs = function () {
+  /** Save As: the type and name, then the workbook written (A.saveAs); whether it was (false on Cancel). The desktop
+   *  app asks with the system's Save dialog (L.file) */
+  D.saveAs = async function () {
     const b = A().books[A().cur];
     const base = b.name.replace(/\.[^.]+$/, '');
-    const types = [['xlsx', 'Microsoft Office Excel Workbook (*.xlsx)'], ['xlsm', 'Excel Macro-Enabled Workbook (*.xlsm)'], ['xltx', 'Template (*.xltx)'], ['xltm', 'Macro-Enabled Template (*.xltm)'], ['xmlss', 'XML Spreadsheet 2003 (*.xml)'], ['csv', 'CSV (Comma delimited) (*.csv)'], ['txt', 'Text (Tab delimited) (*.txt)'], ['html', 'Web Page (*.htm)'], ['pdf', 'PDF (*.pdf)']];
-    let type = b.type === 'xlsm' || b.type === 'xltx' || b.type === 'xltm' || b.type === 'csv' || b.type === 'txt' ? b.type : 'xlsx';
+    const types = L.file.types.map((t) => [t.id, t.label]);
+    /* (an Excel 97-2003 workbook converted with its macros, or a template, offers the type it was converted to) */
+    const own = b.type === 'xls' ? b.wb.ooxmlFormat : b.type;
+    let type = own === 'xlsm' || own === 'xltx' || own === 'xltm' || own === 'csv' || own === 'txt' ? own : 'xlsx';
+    if (L.file.native()) {
+      const c = await L.file.choose('saveAs', type, base);
+      return c ? A().saveAs(c.type, c.file, 'chosen') : false;
+    }
+    let saving = null;
     const name = h('input', { type: 'text', value: base, style: 'width:100%' });
     const pw = { open: b.password || '', backup: false };
     /* the Tools button's menu, under the button */
@@ -670,62 +666,59 @@
         } }, { label: 'Cancel' }] });
       } }], { left: r.left, bottom: r.bottom });
     };
-    return ui.dialog({ title: 'Save As', width: 460, body: h('div', { class: 'col' }, ui.field('File &name:', name), ui.field('Save as &type:', ui.select(types, type, (v) => { type = v; })), h('div', { class: 'hint', text: 'The file is saved to your browser\'s downloads.' })),
-      buttons: [{ label: 'Tools', onClick: (close, button) => { tools(button); return false; } }, { label: '&Save', primary: true, onClick: () => {
+    return ui.dialog({ title: 'Save As', width: 460, body: h('div', { class: 'col' }, ui.field('File &name:', name), ui.field('Save as &type:', ui.select(types, type, (v) => { type = v; })), h('div', { class: 'tp-note', text: 'Your browser asks where to save the file, or saves it to the Downloads folder.' })),
+      buttons: [{ label: 'Too&ls', onClick: (close, button) => { tools(button); return false; } }, { label: '&Save', primary: true, onClick: () => {
         const ext = { xmlss: 'xml', html: 'htm' }[type] || type;
         const n = (name.value.trim() || base).replace(/\.(xlsx|xlsm|xltx|xltm|xml|csv|txt|htm|html|pdf)$/i, '') + '.' + ext;
         b.password = pw.open || undefined;
-        A().saveAs(type, n);
-      } }, { label: 'Cancel' }] }).done;
+        saving = A().saveAs(type, n);
+      } }, { label: 'Cancel' }] }).done.then(() => saving || false);
   };
 
   /* ================================================================ Properties */
+  /** File ▸ Properties (common ui.propertiesDialog); a custom property's type is its vt element (lpwstr, i4, bool…) */
   D.properties = function () {
     const w = wb(), p = w.props;
-    const fld = (k, label) => { const i = h('input', { type: 'text', value: p[k] || '', style: 'width:100%' }); i.dataset.k = k; return ui.field(label, i); };
-    const summary = h('div', { class: 'col props' }, fld('title', '&Title:'), fld('subject', '&Subject:'), fld('creator', '&Author:'), fld('manager', '&Manager:'), fld('company', 'C&ompany:'), fld('category', 'Ca&tegory:'), fld('keywords', '&Keywords:'), fld('description', 'C&omments:'));
-    const cells = w.sheets.reduce((n, s) => { let k = 0; s.rows.forEach((row) => { if (row) row.cells.forEach((cl) => { if (cl && (cl.v != null || cl.f != null)) k++; }); }); return n + k; }, 0);
-    const formulas = w.sheets.reduce((n, s) => { let k = 0; s.rows.forEach((row) => { if (row) row.cells.forEach((cl) => { if (cl && cl.f != null) k++; }); }); return n + k; }, 0);
-    const stats = h('table', { class: 'kv' }, ...[['Created:', p.created ? new Date(p.created).toLocaleString() : ''], ['Modified:', p.modified ? new Date(p.modified).toLocaleString() : ''], ['Last saved by:', p.lastModifiedBy || ''], ['Application:', p.application || ''], ['Sheets:', w.sheets.length], ['Cells with data:', cells], ['Formulas:', formulas], ['Defined names:', w.names.filter((n) => !n.hidden).length], ['Lists (tables):', w.tables.length]].map(([k, v]) => h('tr', null, h('td', { text: k }), h('td', { text: String(v) }))));
-    const contents = h('div', { class: 'col' }, h('b', { text: 'Worksheets' }), ...w.sheets.map((s) => h('div', { text: '   ' + s.name + (s.state !== 'visible' ? ' (hidden)' : '') })), h('b', { text: 'Named Ranges' }), ...w.names.filter((n) => !n.hidden).map((n) => h('div', { text: '   ' + n.name })));
-    const custom = (p.custom || []).slice();
-    const cbox = h('div');
-    const drawCustom = () => { cbox.textContent = ''; cbox.appendChild(h('table', { class: 'kv' }, ...custom.map((c, i) => h('tr', null, h('td', { text: c.name }), h('td', { text: c.value }), h('td', null, ui.button('Delete', () => { custom.splice(i, 1); drawCustom(); }, { class: 'btn small' })))))); };
-    drawCustom();
-    const cn = h('input', { type: 'text', placeholder: 'Name' }), cv = h('input', { type: 'text', placeholder: 'Value' });
-    const customTab = h('div', { class: 'col' }, h('div', { class: 'row', style: 'gap:6px' }, cn, cv, ui.button('&Add', () => { if (!cn.value.trim()) return; custom.push({ name: cn.value.trim(), type: 'lpwstr', value: cv.value }); cn.value = cv.value = ''; drawCustom(); })), cbox);
-    ui.dialog({ title: A().books[A().cur].name + ' Properties', width: 420, body: ui.tabs([{ label: 'Summary', body: summary }, { label: 'Statistics', body: stats }, { label: 'Contents', body: contents }, { label: 'Custom', body: customTab }]),
-      buttons: [{ label: 'OK', primary: true, onClick: () => { const old = Object.assign({}, p); const now = Object.assign({}, p); L.$$('input[data-k]', summary).forEach((i) => { now[i.dataset.k] = i.value; }); now.custom = custom; O.tx(w, 'Properties', () => { Object.assign(p, now); w.undo.op(() => Object.assign(p, old), () => Object.assign(p, now)); }); } }, { label: 'Cancel' }] });
+    const fmt = (x) => (x ? new Date(x).toLocaleString() : '');
+    let cells = 0, formulas = 0;
+    for (const s of w.sheets) s.rows.forEach((row) => { if (row) row.cells.forEach((cl) => { if (cl && (cl.v != null || cl.f != null)) cells++; if (cl && cl.f != null) formulas++; }); });
+    const VT = { lpwstr: 'text', bstr: 'text', i4: 'number', i8: 'number', int: 'number', r4: 'number', r8: 'number', decimal: 'number', bool: 'bool', filetime: 'date', date: 'date' };
+    const toVt = (c) => (c.type === 'number' ? (Number.isInteger(c.value) ? 'i4' : 'r8') : c.type === 'bool' ? 'bool' : c.type === 'date' ? 'filetime' : 'lpwstr');
+    const toValue = (c) => (c.type === 'bool' ? (c.value ? 'true' : 'false') : c.type === 'date' ? new Date(c.value).toISOString().replace(/\.\d{3}Z$/, 'Z') : String(c.value));
+    ui.propertiesDialog({
+      name: A().books[A().cur].name,
+      fields: { title: p.title, subject: p.subject, author: p.creator, manager: p.manager, company: p.company, category: p.category, keywords: p.keywords, comments: p.description },
+      statistics: [['Created:', fmt(p.created)], ['Modified:', fmt(p.modified)], ['Last saved by:', p.lastModifiedBy || ''], ['Application:', p.application || '']],
+      counts: [['Sheets:', w.sheets.length], ['Cells with data:', cells], ['Formulas:', formulas], ['Defined names:', w.names.filter((n) => !n.hidden).length], ['Lists (tables):', (w.tables || []).length]],
+      contents: [[L.t('Worksheets'), w.sheets.map((s) => (s.state !== 'visible' ? L.t('{0} (hidden)', s.name) : s.name))], [L.t('Named Ranges'), w.names.filter((n) => !n.hidden).map((n) => n.name)]],
+      custom: (p.custom || []).map((c) => { const type = VT[c.type] || 'text'; return { name: c.name, type, value: type === 'number' ? Number(c.value) : type === 'bool' ? /^(1|true)$/i.test(c.value) : type === 'date' ? String(c.value).slice(0, 10) : c.value, was: c }; }),
+      apply: ({ fields, custom }) => {
+        const KEY = { author: 'creator', comments: 'description' };
+        const old = Object.assign({}, p), now = Object.assign({}, p);
+        for (const [k, v] of Object.entries(fields)) now[KEY[k] || k] = v;
+        /* an unchanged custom property stays as it was read */
+        if (custom) now.custom = custom.map((c) => c.was || { name: c.name, type: toVt(c), value: toValue(c) });
+        O.tx(w, L.N('Properties'), () => { Object.assign(p, now); w.undo.op(() => Object.assign(p, old), () => Object.assign(p, now)); });
+      },
+    });
   };
 
   /* ================================================================ Zoom, Symbol */
   D.zoom = function () {
-    const s = sh();
-    let z = s.view.zoom || 100, fit = false;
-    const custom = h('input', { type: 'text', value: String(z) + '%', style: 'width:60px' });
-    const opts = [200, 100, 75, 50, 25].map((v) => ui.radio('zoom', v + '%', v === z, () => { z = v; fit = false; }));
-    ui.dialog({ title: 'Zoom', width: 240, body: ui.group('Magnification', ...opts, ui.radio('zoom', '&Fit selection', false, () => { fit = true; }), h('div', { class: 'row', style: 'gap:6px' }, ui.radio('zoom', '&Custom:', ![200, 100, 75, 50, 25].includes(z), () => { fit = false; z = parseInt(custom.value, 10) || 100; }), custom)),
-      buttons: [{ label: 'OK', primary: true, onClick: () => { if (fit) { A().zoomToSelection(); return; } if (custom === document.activeElement || ![200, 100, 75, 50, 25].includes(z)) z = parseInt(custom.value, 10) || z; if (!(z >= 10 && z <= 400)) { ui.msg('Enter a number between 10 and 400.', { icon: 'warn' }); return false; } G().setZoom(z); } }, { label: 'Cancel' }] });
+    const z = sh().view.zoom || 100;
+    const PRESETS = [[200, '&200%'], [100, '&100%'], [75, '&75%'], [50, '5&0%'], [25, '2&5%']];
+    let pick = PRESETS.some(([v]) => v === z) ? z : 'custom';
+    const custom = ui.spin({ value: z, min: 10, max: 400, step: 5, dec: 0, unit: '%', id: 'zm-custom', onChange: () => { pick = 'custom'; customR.input.checked = true; } });
+    const customR = ui.radio('zoom', '&Custom:', pick === 'custom', () => { pick = 'custom'; });
+    const opts = PRESETS.map(([v, l]) => ui.radio('zoom', l, v === pick, () => { pick = v; custom.set(v); }));
+    ui.dialog({ title: 'Zoom', width: 240, body: ui.group('Magnification', h('div', { class: 'col', style: 'gap:2px' }, ...opts, ui.radio('zoom', '&Fit selection', false, () => { pick = 'fit'; }), h('div', { class: 'row', style: 'gap:6px' }, customR, custom))),
+      buttons: [{ label: 'OK', primary: true, onClick: () => { if (pick === 'fit') A().zoomToSelection(); else G().setZoom(pick === 'custom' ? Math.round(custom.get()) : pick); } }, { label: 'Cancel' }] });
   };
-  D.symbol = function () {
-    const font = h('input', { type: 'text', value: 'Arial', style: 'width:140px' });
-    const ranges = [['Basic Latin', 0x20, 0x7e], ['Latin-1 Supplement', 0xa1, 0xff], ['Latin Extended-A', 0x100, 0x17f], ['Greek', 0x391, 0x3c9], ['Cyrillic', 0x410, 0x44f], ['General Punctuation', 0x2010, 0x205e], ['Currency Symbols', 0x20a0, 0x20bf], ['Letterlike Symbols', 0x2100, 0x214f], ['Number Forms', 0x2150, 0x218b], ['Arrows', 0x2190, 0x21ff], ['Mathematical Operators', 0x2200, 0x22ff], ['Box Drawing', 0x2500, 0x257f], ['Geometric Shapes', 0x25a0, 0x25ff], ['Miscellaneous Symbols', 0x2600, 0x26ff], ['Dingbats', 0x2700, 0x27bf]];
-    let pick = null;
-    const grid = h('div', { class: 'sym-grid' });
-    const info = h('div', { class: 'hint' });
-    const draw = (i) => { grid.textContent = ''; const [, a, b] = ranges[i]; for (let cp = a; cp <= b; cp++) { const ch = String.fromCodePoint(cp); const btn = h('button', { type: 'button', text: ch, 'aria-label': 'U+' + cp.toString(16).toUpperCase() }); btn.style.fontFamily = LY.fontStack(font.value); btn.addEventListener('click', () => { L.$$('button', grid).forEach((x) => x.classList.remove('on')); btn.classList.add('on'); pick = ch; info.textContent = 'Character code: ' + cp.toString(16).toUpperCase().padStart(4, '0') + ' (Unicode hex)'; }); btn.addEventListener('dblclick', () => { pick = ch; insert(); }); grid.appendChild(btn); } };
-    const sub = ui.select(ranges.map((r, i) => [i, r[0]]), 1, (v) => draw(+v));
-    draw(1);
-    const special = list([['—', '— Em Dash'], ['–', '– En Dash'], ['©', '© Copyright'], ['®', '® Registered'], ['™', '™ Trademark'], ['§', '§ Section'], ['¶', '¶ Paragraph'], ['…', '… Ellipsis'], ['‘', '‘ Single Opening Quote'], ['’', '’ Single Closing Quote'], ['“', '“ Double Opening Quote'], ['”', '” Double Closing Quote'], [' ', 'Nonbreaking Space']], null, (v) => { pick = v; });
-    const insert = () => {
-      if (!pick) return;
-      if (L.editor.active) { L.editor.insertText(pick); return; }
-      L.editor.begin('edit');
-      L.editor.insertText(pick);
-    };
-    ui.dialog({ title: 'Symbol', width: 520, body: ui.tabs([{ label: '&Symbols', body: h('div', { class: 'col' }, h('div', { class: 'row', style: 'gap:10px' }, ui.field('&Font:', font), ui.field('Su&bset:', sub)), grid, info) }, { label: 'S&pecial Characters', body: special }]),
-      buttons: [{ label: '&Insert', primary: true, onClick: () => { insert(); return false; } }, { label: 'Close' }] });
-  };
+  /** Insert ▸ Symbol (common ui.symbolDialog): into the cell being edited, or the active cell's text */
+  D.symbol = () => ui.symbolDialog({
+    fonts: L.FONT_LIST,
+    insert: (c) => { if (!L.editor.active) L.editor.begin('edit'); L.editor.insertText(c.ch); },
+  });
 
   /* ================================================================ comments */
   /** Excel edits a comment in place: a yellow note beside the cell */
@@ -776,7 +769,7 @@
     const calcTab = h('div', { class: 'col' },
       ui.group('Calculation', ui.radio('opt-calc', '&Automatic', calc.mode !== 'manual' && calc.mode !== 'autoNoTable', () => { calc.mode = 'auto'; }), ui.radio('opt-calc', 'Automatic except &tables', calc.mode === 'autoNoTable', () => { calc.mode = 'autoNoTable'; }), ui.radio('opt-calc', '&Manual', calc.mode === 'manual', () => { calc.mode = 'manual'; }), ui.button('Calc &Now (F9)', () => A().calculateNow())),
       ui.group('Iteration', ck('&Iteration', () => !!calc.iterate, (x) => { calc.iterate = x; }), h('div', { class: 'row', style: 'gap:10px' }, ui.field('Maximum iteratio&ns:', iterN), ui.field('Maximum &change:', iterD))),
-      ui.group('Workbook options', ck('&Precision as displayed', () => calc.fullPrecision === false, (x) => { calc.fullPrecision = !x; }), ck('&1904 date system', () => !!w.date1904, (x) => { w.date1904 = x; }), ck('Accept la&bels in formulas', () => false, () => {})));
+      ui.group('Workbook options', ck('&Precision as displayed', () => calc.fullPrecision === false, (x) => { calc.fullPrecision = !x; }), ck(L.N('&1904 date system'), () => !!w.date1904, (x) => { w.date1904 = x; }), ck('Accept la&bels in formulas', () => false, () => {})));
     const dir = ui.select([['down', 'Down'], ['right', 'Right'], ['up', 'Up'], ['left', 'Left']], o.enterDir || 'down', (x) => { o.enterDir = x; });
     const editTab = h('div', { class: 'col' },
       ck('Edit directly in c&ell', () => o.editInCell !== false, (x) => { o.editInCell = x; }), ck('Allow cell &drag and drop', () => o.dragDrop !== false, (x) => { o.dragDrop = x; }),
@@ -784,15 +777,15 @@
       ck('Enable Auto&Complete for cell values', () => o.autoComplete !== false, (x) => { o.autoComplete = x; }), ck('Extend data range &formats and formulas', () => o.extendFormats !== false, (x) => { o.extendFormats = x; }), ck('Enable automatic percent entry', () => o.autoPercent !== false, (x) => { o.autoPercent = x; }));
     const uname = h('input', { type: 'text', value: o.userName || '', style: 'width:200px' });
     const nSheets = ui.spin({ value: o.sheetsInNew || 3, min: 1, max: 255, step: 1, dec: 0 });
-    const dfont = ui.select(L.FONT_LIST, o.defaultFont || 'Arial'), dsize = ui.select(L.SIZE_LIST, o.defaultSize || 10);
+    const dfont = ui.select(L.FONT_LIST, o.defaultFont || 'Arial', null, { translate: 'no' }), dsize = ui.select(L.SIZE_LIST, o.defaultSize || 10);
     const look = ui.lookField();
     const genTab = h('div', { class: 'col' }, look && look.el, ck('R1C1 reference st&yle', () => !!w.r1c1, (x) => { w.r1c1 = x; }), ck('&Recently used file list', () => true, () => {}),
       ui.field('Sheets in new work&book:', nSheets), h('div', { class: 'row', style: 'gap:8px' }, ui.field('Standard fon&t:', dfont), ui.field('Si&ze:', dsize)), ui.field('User &name:', uname));
     const lists = O.customLists;
     const listBox = h('div');
-    const listText = h('textarea', { rows: '8', style: 'width:100%' });
+    const listText = h('textarea', { rows: '8', style: 'width:100%', translate: 'no' });
     let curList = -1;
-    const drawLists = () => { listBox.textContent = ''; listBox.appendChild(list([[-1, 'NEW LIST']].concat(lists.map((l, i) => [i, l.slice(0, 4).join(', ') + (l.length > 4 ? ', …' : '')])), curList, (i) => { curList = i; listText.value = i >= 0 ? lists[i].join('\n') : ''; listText.readOnly = i >= 0 && i < 4; })); };
+    const drawLists = () => { listBox.textContent = ''; listBox.appendChild(list([[-1, L.t('NEW LIST')]].concat(lists.map((l, i) => [i, l.slice(0, 4).join(', ') + (l.length > 4 ? ', …' : '')])), curList, (i) => { curList = i; listText.value = i >= 0 ? lists[i].join('\n') : ''; listText.readOnly = i >= 0 && i < 4; }, { translate: 'no' })); };
     drawLists();
     const listsTab = h('div', { class: 'row', style: 'gap:10px;align-items:flex-start' }, h('div', { class: 'col', style: 'flex:1' }, h('label', { text: 'Custom lists:' }), listBox), h('div', { class: 'col', style: 'flex:1' }, h('label', { text: 'List entries:' }), listText),
       h('div', { class: 'col' }, ui.button('&Add', () => { const items = listText.value.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean); if (!items.length) return; if (curList >= 4) lists[curList] = items; else lists.push(items); L.store.set('customLists', lists.slice(4)); curList = -1; listText.value = ''; drawLists(); }), ui.button('&Delete', () => { if (curList >= 4) { lists.splice(curList, 1); L.store.set('customLists', lists.slice(4)); curList = -1; listText.value = ''; drawLists(); } })));
@@ -821,16 +814,13 @@
   };
   D.autoCorrect = function () {
     const AC = L.autocorrect, o = A().opts;
-    const ck = (label, key, def) => ui.check(label, o[key] !== undefined ? o[key] !== false : def, (x) => { o[key] = x; });
-    const from = h('input', { type: 'text', style: 'width:120px' }), to = h('input', { type: 'text', style: 'width:220px' });
-    const box = h('div');
-    const draw = () => { box.textContent = ''; const all = Array.from(AC.list().entries()).sort((a, b) => a[0].localeCompare(b[0])); box.appendChild(list(all.map(([a, b]) => [a, a + '  →  ' + b]), null, (k) => { from.value = k; to.value = AC.list().get(k); }, { class: 'lbox ac-list' })); };
-    draw();
+    /* the options apply on OK, as Excel's; the entries (common ui.autocorrectEntries) at once */
+    const pend = {};
+    const ck = (label, key, def) => ui.check(label, o[key] !== undefined ? o[key] !== false : def, (x) => { pend[key] = x; });
     ui.dialog({ title: 'AutoCorrect: English (U.S.)', width: 460, body: ui.tabs([{ label: 'AutoCorrect', body: h('div', { class: 'col' },
       ck('Correct TWo INitial CApitals', 'acTwoCaps', true), ck('Capitalize first letter of &sentences', 'acSentence', false), ck('Capitalize &names of days', 'acDays', true), ck('Correct accidental use of cAPS &LOCK key', 'acCapsLock', true), ck('Replace &text as you type', 'acReplace', true),
-      h('div', { class: 'row', style: 'gap:8px' }, ui.field('&Replace:', from), ui.field('&With:', to)), box,
-      h('div', { class: 'row', style: 'gap:8px;justify-content:flex-end' }, ui.button('&Add', () => { if (from.value) { AC.setEntry(from.value, to.value); draw(); } }), ui.button('&Delete', () => { if (from.value) { AC.setEntry(from.value, null); from.value = to.value = ''; draw(); } }))) }]),
-    buttons: [{ label: 'OK', primary: true, onClick: () => A().saveOpts() }, { label: 'Cancel' }] });
+      ui.autocorrectEntries(AC)) }]),
+    buttons: [{ label: 'OK', primary: true, onClick: () => { Object.assign(o, pend); A().saveOpts(); } }, { label: 'Cancel' }] });
   };
   D.autocorrect = D.autoCorrect;
 
@@ -849,15 +839,15 @@
   async function checkPw(attrs, pw) {
     if (!attrs) return true;
     if (attrs.password) return D.legacyHash(pw) === String(attrs.password).toUpperCase();
-    if (attrs.hashValue && attrs.algorithmName && root.crypto && root.crypto.subtle) {
+    if (attrs.hashValue && attrs.algorithmName) {
       const alg = { 'SHA-512': 'SHA-512', 'SHA-256': 'SHA-256', 'SHA-384': 'SHA-384', 'SHA-1': 'SHA-1' }[attrs.algorithmName];
       if (!alg) return false;
       const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
       const salt = b64(attrs.saltValue || '');
       const enc = new Uint8Array(Array.from(String(pw)).flatMap((ch) => { const c = ch.charCodeAt(0); return [c & 255, c >> 8]; }));
-      let hbuf = new Uint8Array(await crypto.subtle.digest(alg, new Uint8Array([...salt, ...enc])));
+      let hbuf = await L.sha.digest(alg, new Uint8Array([...salt, ...enc]));   /* common/sha.js: also over plain http */
       const n = +attrs.spinCount || 0;
-      for (let i = 0; i < n; i++) { const it = new Uint8Array(4); new DataView(it.buffer).setUint32(0, i, true); hbuf = new Uint8Array(await crypto.subtle.digest(alg, new Uint8Array([...hbuf, ...it]))); }
+      for (let i = 0; i < n; i++) { const it = new Uint8Array(4); new DataView(it.buffer).setUint32(0, i, true); hbuf = await L.sha.digest(alg, new Uint8Array([...hbuf, ...it])); }
       return btoa(String.fromCharCode(...hbuf)) === attrs.hashValue;
     }
     return !attrs.password && !attrs.hashValue;
@@ -881,7 +871,7 @@
       return;
     }
     const allow = { selectLockedCells: true, selectUnlockedCells: true, formatCells: false, formatColumns: false, formatRows: false, insertColumns: false, insertRows: false, insertHyperlinks: false, deleteColumns: false, deleteRows: false, sort: false, autoFilter: false, pivotTables: false, objects: false, scenarios: false };
-    const labels = { selectLockedCells: 'Select locked cells', selectUnlockedCells: 'Select unlocked cells', formatCells: 'Format cells', formatColumns: 'Format columns', formatRows: 'Format rows', insertColumns: 'Insert columns', insertRows: 'Insert rows', insertHyperlinks: 'Insert hyperlinks', deleteColumns: 'Delete columns', deleteRows: 'Delete rows', sort: 'Sort', autoFilter: 'Use AutoFilter', pivotTables: 'Use PivotTable reports', objects: 'Edit objects', scenarios: 'Edit scenarios' };
+    const labels = { selectLockedCells: 'Select locked cells', selectUnlockedCells: 'Select unlocked cells', formatCells: 'Format cells', formatColumns: 'Format columns', formatRows: 'Format rows', insertColumns: 'Insert columns', insertRows: 'Insert rows', insertHyperlinks: 'Insert hyperlinks', deleteColumns: 'Delete columns', deleteRows: 'Delete rows', sort: L.N('Sort'), autoFilter: 'Use AutoFilter', pivotTables: 'Use PivotTable reports', objects: 'Edit objects', scenarios: 'Edit scenarios' };
     const pw = h('input', { type: 'password', autocomplete: 'new-password', style: 'width:100%' });
     const box = h('div', { class: 'lbox checks' }, ...Object.keys(allow).map((k) => ui.check(labels[k], allow[k], (x) => { allow[k] = x; })));
     ui.dialog({ title: 'Protect Sheet', width: 340, body: h('div', { class: 'col' }, ui.check('&Protect worksheet and contents of locked cells', true, null), ui.field('Password to unprotect sheet:', pw), h('label', { text: 'Allow all users of this worksheet to:' }), box),
@@ -920,39 +910,37 @@
   };
 
   /* ================================================================ Hyperlink */
+  /** Insert ▸ Hyperlink (common ui.hyperlinkDialog) on the active cell: Text to display is the cell's text, and only
+   *  a changed text replaces the cell's value (a number stays a number) */
   D.hyperlink = function () {
     const s = sh(), w = wb(), sel = G().sel();
     if (G().guardProtect('insertHyperlinks')) return;
     const cur = s.links.find((l) => M.rangeContains(l.ref, sel.r, sel.c));
-    const text = h('input', { type: 'text', value: cur && cur.display != null ? cur.display : L.csv.cellText(s, sel.r, sel.c), style: 'width:100%' });
-    const addr = h('input', { type: 'text', value: cur && cur.target ? cur.target : '', style: 'width:100%', placeholder: 'https://' });
-    const cellRef = h('input', { type: 'text', value: cur && cur.location ? String(cur.location).split('!').pop() : 'A1', style: 'width:100%' });
-    const sheetSel = ui.select(w.sheets.map((x) => [x.name, x.name]).concat(w.names.filter((n) => !n.hidden && !/^_xlnm/.test(n.name)).map((n) => ['name:' + n.name, n.name + ' (defined name)'])), cur && cur.location && /!/.test(cur.location) ? cur.location.split('!')[0].replace(/^'|'$/g, '').replace(/''/g, "'") : s.name);
-    const mailTo = h('input', { type: 'text', value: cur && /^mailto:/i.test(cur.target || '') ? cur.target.replace(/^mailto:/i, '').split('?')[0] : '', style: 'width:100%' });
-    const subj = h('input', { type: 'text', style: 'width:100%' });
-    const tip = h('input', { type: 'text', value: cur && cur.tooltip || '', style: 'width:100%' });
-    let kind = cur && cur.location ? 'place' : cur && /^mailto:/i.test(cur.target || '') ? 'mail' : 'web';
-    const pages = { web: h('div', { class: 'col' }, ui.field('Addr&ess:', addr)), place: h('div', { class: 'col' }, ui.field('Type the cell refere&nce:', cellRef), ui.field('Or select a place in this document:', sheetSel)), mail: h('div', { class: 'col' }, ui.field('&E-mail address:', mailTo), ui.field('Su&bject:', subj)) };
-    const right = h('div', { class: 'col', style: 'flex:1' });
-    const showKind = () => { right.textContent = ''; right.appendChild(pages[kind]); L.$$('.hl-kind', body).forEach((b) => b.classList.toggle('on', b.dataset.k === kind)); };
-    const kbtn = (k, label) => { const b = h('button', { type: 'button', class: 'hl-kind', text: label }); b.dataset.k = k; b.addEventListener('click', () => { kind = k; showKind(); }); return b; };
-    const body = h('div', { class: 'col' }, ui.field('&Text to display:', text), h('div', { class: 'row', style: 'gap:10px;align-items:stretch' }, h('div', { class: 'hl-bar col' }, kbtn('web', 'Existing File or Web Page'), kbtn('place', 'Place in This Document'), kbtn('mail', 'E-mail Address')), right), ui.field('ScreenTi&p:', tip));
-    showKind();
-    ui.dialog({ title: cur ? 'Edit Hyperlink' : 'Insert Hyperlink', width: 520, body, buttons: [
-      ...(cur ? [{ label: '&Remove Link', onClick: () => tryRun(() => O.clear(s, [{ r1: sel.r, c1: sel.c, r2: sel.r, c2: sel.c }], 'hyperlinks')) }] : []),
-      { label: 'OK', primary: true, onClick: () => tryRun(() => {
+    const cell = s.get(sel.r, sel.c);
+    const shown = cur && cur.display != null ? cur.display : L.csv.cellText(s, sel.r, sel.c);
+    const loc = cur && cur.location ? String(cur.location) : '';
+    const named = loc && !/!/.test(loc) ? 'name:' + loc : null;
+    const places = [{ label: L.t('Cell Reference'), group: true }].concat(w.sheets.map((x) => ({ value: x.name, label: x.name })));
+    const names = w.names.filter((n) => !n.hidden && !/^_xlnm/.test(n.name));
+    if (names.length) places.push({ label: L.t('Defined Names'), group: true }, ...names.map((n) => ({ value: 'name:' + n.name, label: n.name })));
+    const sheetOf = loc && /!/.test(loc) ? loc.slice(0, loc.lastIndexOf('!')).replace(/^'|'$/g, '').replace(/''/g, "'") : s.name;
+    ui.hyperlinkDialog({
+      link: cur ? { url: cur.target, place: loc ? named || sheetOf : undefined, tip: cur.tooltip } : null,
+      text: shown, textLocked: !!(cell && cell.f != null), places, defaultPlace: s.name,
+      ref: { label: 'Type the cell refere&nce:', value: loc && /!/.test(loc) ? loc.slice(loc.lastIndexOf('!') + 1) : 'A1' },
+      remove: () => tryRun(() => O.clear(s, [{ r1: sel.r, c1: sel.c, r2: sel.r, c2: sel.c }], 'hyperlinks')),
+      apply: (r) => tryRun(() => {
         const l = { ref: { r1: sel.r, c1: sel.c, r2: sel.r, c2: sel.c } };
-        if (kind === 'web') { let t = addr.value.trim(); if (!t) return; if (!/^[a-z]+:/i.test(t) && /^www\.|\.[a-z]{2,}(\/|$)/i.test(t)) t = 'http://' + t; l.target = t; }
-        else if (kind === 'mail') { if (!mailTo.value.trim()) return; l.target = 'mailto:' + mailTo.value.trim() + (subj.value ? '?subject=' + encodeURIComponent(subj.value) : ''); }
-        else { const v = sheetSel.value; l.location = v.startsWith('name:') ? v.slice(5) : F.quoteSheet(v) + '!' + (cellRef.value.trim() || 'A1'); }
-        const disp = text.value || l.target || l.location;
-        l.display = disp;
-        if (tip.value) l.tooltip = tip.value;
-        O.tx(w, 'Hyperlink', () => {
+        if (r.kind === 'place') { const v = r.place != null ? String(r.place) : s.name; l.location = v.startsWith('name:') ? v.slice(5) : F.quoteSheet(v) + '!' + (r.ref || 'A1'); }
+        else l.target = r.url;
+        const changed = r.text != null && r.text !== shown;
+        l.display = (r.text != null ? r.text : shown) || l.target || l.location;
+        if (r.tip) l.tooltip = r.tip;
+        O.tx(w, L.N('Hyperlink'), () => {
           O.setLinks(s, s.links.filter((x) => !M.rangeContains(x.ref, sel.r, sel.c)).concat([l]));
-          const cell = s.get(sel.r, sel.c);
-          if (!cell || cell.f == null) {
-            if (!cell || cell.v == null || String(cell.v) !== disp) O.setValue(s, sel.r, sel.c, disp, true);
+          const c0 = s.get(sel.r, sel.c);
+          if (!c0 || c0.f == null) {
+            if (!c0 || c0.v == null || changed) O.setValue(s, sel.r, sel.c, l.display, true);
             const c2 = s.get(sel.r, sel.c);
             const stl = w.cellStyles.find((x) => x.name === 'Hyperlink');
             const n = Object.assign({}, c2);
@@ -960,23 +948,19 @@
             O.put(s, sel.r, sel.c, n);
           }
         });
-      }) }, { label: 'Cancel' }] });
+      }),
+    });
   };
 
   /* ================================================================ misc */
   D.links = function () {
     const w = wb();
-    const rows = (w.externalLinks || []).map((e, i) => h('tr', null, h('td', { text: decodeURIComponent(String(e.relTarget || '').split(/[\\/]/).pop()) }), h('td', { text: 'Worksheet' }), h('td', { text: 'A' }), h('td', { text: 'Values cached in this workbook' })));
+    const rows = (w.externalLinks || []).map((e, i) => h('tr', null, h('td', { translate: 'no', text: L.calc.bookFile(e.relTarget) }), h('td', { text: 'Worksheet' }), h('td', { text: 'A' }), h('td', { text: 'Values cached in this workbook' })));
     ui.dialog({ title: 'Edit Links', width: 520, body: h('div', { class: 'col' }, h('table', { class: 'fr-table' }, h('tr', null, h('th', { text: 'Source' }), h('th', { text: 'Type' }), h('th', { text: 'Update' }), h('th', { text: 'Status' })), ...rows), h('div', { class: 'hint', text: 'Formulas that refer to other workbooks use the values Excel saved with this file. Break Link replaces those formulas with their values.' })),
       buttons: [{ label: '&Break Link', onClick: () => { tryRun(() => { O.tx(w, 'Break Links', () => { for (const s of w.sheets) s.rows.forEach((row, r) => { if (row) row.cells.forEach((cl, c) => { if (cl && cl.f != null && /\[\d+\]/.test(cl.f)) O.setValue(s, r, c, cl.v, true); }); }); }); w.externalLinks = []; }); } }, { label: 'Close', primary: true }] });
   };
-  D.customize = function () {
-    const ids = [['standard', 'Standard'], ['formatting', 'Formatting'], ['borders', 'Borders'], ['chart', 'Chart'], ['drawing', 'Drawing'], ['auditing', 'Formula Auditing'], ['reviewing', 'Reviewing'], ['list', 'List']];
-    const box = h('div', { class: 'lbox checks' }, ...ids.map(([k, l]) => ui.check(l, A().toolbarVisible(k), (x) => A().toggleToolbar(k, x))));
-    const opts = h('div', { class: 'col' }, ui.check('Show Standard and Formatting toolbars on &two rows', true, null), ui.check('Show Screen&Tips on toolbars', true, null), ui.check('Show shortcut &keys in ScreenTips', true, null));
-    ui.dialog({ title: 'Customize', width: 380, body: ui.tabs([{ label: 'Toolbars', body: box }, { label: 'Options', body: opts }]), buttons: [{ label: 'Close', primary: true }] });
-  };
-  D.about = () => ui.about({ name: 'Ledger', office: 'Excel', text: [
-    'A spreadsheet in the style of Microsoft Office Excel 2003 that runs entirely in your browser. Workbooks are read and written as Office Open XML (.xlsx, .xlsm), CSV and text; nothing is uploaded.',
+  D.customize = () => ui.customize({ toolbars: ['standard', 'formatting', 'borders', 'chart', 'drawing', 'auditing', 'reviewing', 'picture', 'list'], opts: A().opts, save: () => A().saveOpts(), shortcuts: A().SHORTCUTS });
+  D.about = () => ui.about({ name: 'Ledger', text: [
+    L.N('A spreadsheet that runs entirely in your browser. Workbooks are read and written as Office Open XML (.xlsx, .xlsm), CSV and text; nothing is uploaded.'),
     'The calculation engine implements more than 450 worksheet functions, array and dynamic-array formulas, structured references and iterative calculation.'] });
 })(typeof window !== 'undefined' ? window : globalThis);

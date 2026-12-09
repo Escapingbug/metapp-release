@@ -6,6 +6,8 @@
   const L = root.L;
   const M = L.model, F = L.formula, NF = L.numfmt, XML = L.xml, K = L.opc;
   const R = (L.xlsxRead = {});
+  /* the messages the user sees (shown translated where they are shown): N marks them for the catalog */
+  const N = (s) => s;
 
   /* ------------------------------------------------------------ element helpers */
   const kids = (el, name) => (el ? el.children.filter((c) => !name || c.localName === name) : []);
@@ -546,6 +548,16 @@
     return { rest: text.slice(0, m.index) + text.slice(e < 0 ? text.length : e + endTag.length), from: re.lastIndex, to: end };
   }
 
+  /** a worksheet's or chart sheet's headers and footers into its print settings p */
+  function readHeaderFooter(hf, p) {
+    if (!hf) return;
+    const t = (n) => { const e = kid(hf, n); return e ? XML.unx(e.textContent) : ''; };
+    p.header = t('oddHeader'); p.footer = t('oddFooter');
+    if (bool(hf, 'differentFirst', false)) { p.diffFirst = true; p.firstHeader = t('firstHeader'); p.firstFooter = t('firstFooter'); }
+    if (bool(hf, 'differentOddEven', false)) { p.diffOddEven = true; p.evenHeader = t('evenHeader'); p.evenFooter = t('evenFooter'); }
+    if (!bool(hf, 'scaleWithDoc', true)) p.hfScale = false;
+    if (!bool(hf, 'alignWithMargins', true)) p.hfAlign = false;
+  }
   function readPageSetup(ps, p) {
     if (!ps) return;
     if (at(ps, 'orientation')) p.orientation = at(ps, 'orientation') === 'landscape' ? 'landscape' : 'portrait';
@@ -705,16 +717,7 @@
     const ps = kid(el, 'pageSetup');
     readPageSetup(ps, sh.print);
     L.preserve.keepPageSetup(sh, ps);
-    const hf = kid(el, 'headerFooter');
-    if (hf) {
-      const p = sh.print;
-      const t = (n) => { const e = kid(hf, n); return e ? XML.unx(e.textContent) : ''; };
-      p.header = t('oddHeader'); p.footer = t('oddFooter');
-      if (bool(hf, 'differentFirst', false)) { p.diffFirst = true; p.firstHeader = t('firstHeader'); p.firstFooter = t('firstFooter'); }
-      if (bool(hf, 'differentOddEven', false)) { p.diffOddEven = true; p.evenHeader = t('evenHeader'); p.evenFooter = t('evenFooter'); }
-      if (!bool(hf, 'scaleWithDoc', true)) p.hfScale = false;
-      if (!bool(hf, 'alignWithMargins', true)) p.hfAlign = false;
-    }
+    readHeaderFooter(kid(el, 'headerFooter'), sh.print);
     for (const b of kids(kid(el, 'rowBreaks'), 'brk')) sh.print.rowBreaks.push(num(b, 'id', 0));
     for (const b of kids(kid(el, 'colBreaks'), 'brk')) sh.print.colBreaks.push(num(b, 'id', 0));
     /* comments (legacy) */
@@ -1003,26 +1006,49 @@
     // Shape XML is saved as an opaque object. Capture before selecting a
     // display branch, so nested equations and effects keep Choice/Fallback.
     const originalShapes = new WeakMap(el.getElementsByTagName('*').filter(e => /^(sp|grpSp|cxnSp|pic)$/.test(e.localName)).map(e => [e, XML.serialize(e)]));
+    // What each anchor held before a Markup Compatibility branch was picked: an object the model can't show is
+    // kept as it was (a kept frame), and so is an AlternateContent shown by its Fallback (an add-in, chartex).
+    // Only in a standard drawing: pre-release (2005) XML can't go into a current file.
+    const standard = /\/spreadsheetDrawing$/.test(el.namespaceURI || ''), held = new WeakMap();
+    if (standard && ctx.wb.pkg) for (const a of el.children) if (/Anchor$/.test(a.localName)) {
+      const c = a.children.find(c => /^(AlternateContent|pic|graphicFrame|sp|grpSp|cxnSp|contentPart)$/.test(c.localName));
+      if (c) held.set(a, { xml: XML.serialize(c), fallback: c.localName === 'AlternateContent' && !kids(c, 'Choice').slice(0, 1).some(usableChoice) });
+    }
+    // Whole anchors in an AlternateContent whose Choice holds nothing (LibreOffice's comment shapes: VML for readers of
+    // VML, the same shape in DrawingML as the Fallback) are kept as they were, in their place among the anchors: a
+    // comment whose commentPr names that shape doesn't open in Excel 2016 without it (universal-content-strict)
+    if (standard && ctx.wb.pkg) {
+      let at = 0;
+      for (const c of el.children) {
+        if (/Anchor$/.test(c.localName)) at++;
+        else if (c.localName === 'AlternateContent' && kids(c, 'Choice').find(usableChoice)?.children.length === 0 && kid(c, 'Fallback')?.children.length)
+          (sh.extra.drawingAlternates ||= []).push({ at, xml: XML.serialize(c), source: ctx.wb.pkg.id, part });
+      }
+    }
     const owned = new Set((sh.extra.objectGroups || []).flatMap(g => g.ids));
     const slicers = L.slicers.captureDrawing(el, sh, part);
     resolveAC(el, true);
     const rels = await pkg.rels(part);
+    let anchors = 0, unshown = 0;
     for (const a of el.children) {
       const kind = a.localName;
       if (!/Anchor$/.test(kind)) continue;
+      anchors++;
       const anchor = { type: kind === 'twoCellAnchor' ? 'two' : kind === 'oneCellAnchor' ? 'one' : 'abs' };
       if (kind === 'twoCellAnchor') { anchor.from = anchorPt(kid(a, 'from')); anchor.to = anchorPt(kid(a, 'to')); anchor.editAs = at(a, 'editAs') || 'twoCell'; }
       else if (kind === 'oneCellAnchor') { anchor.from = anchorPt(kid(a, 'from')); const ex = kid(a, 'ext'); anchor.w = num(ex, 'cx', 0) / EMU; anchor.h = num(ex, 'cy', 0) / EMU; }
       else { const p = kid(a, 'pos'), ex = kid(a, 'ext'); anchor.x = num(p, 'x', 0) / EMU; anchor.y = num(p, 'y', 0) / EMU; anchor.w = num(ex, 'cx', 0) / EMU; anchor.h = num(ex, 'cy', 0) / EMU; }
       const obj = a.children.find((c) => /^(pic|graphicFrame|sp|grpSp|cxnSp|contentPart)$/.test(c.localName));
-      const record = slicers.get(a);
-      if (!obj && !record) continue;
+      const record = slicers.get(a), kept = !record && held.get(a);
+      if (!obj && !record && !kept) continue;
       let d = obj && await readDrawingObject(pkg, obj, rels, ctx, sh);
       if (!d && record) d = { kind: 'shape', text: record.names.join(', '), geom: 'rect' };
-      if (!d) continue;
+      if (!d && kept) d = keptFrame(kept.xml, obj);
+      if (!d) { unshown++; continue; }
       if (d.kind === 'shape' && originalShapes.has(obj)) d.xml = originalShapes.get(obj);
       d.anchor = anchor;
-      if (d.kind === 'shape' && ctx.wb.pkg) d.keep = { source: ctx.wb.pkg.id, part };
+      if ((d.kind === 'shape' || d.kind === 'frame') && ctx.wb.pkg) d.keep = { source: ctx.wb.pkg.id, part };
+      if (d.kind === 'frame') { d.keep.key = K.uuid(); (ctx.wb.extra.keptFrames ||= []).push({ key: d.keep.key, sheet: sh.name, label: d.label, xml: d.xml, source: ctx.wb.pkg.id, part }); }
       if (d.kind === 'image' && owned.has(d.id) && originalShapes.has(obj)) d.keep = { source: ctx.wb.pkg.id, part,
         frame: K.fragment(K.parse(originalShapes.get(obj)), { pkg: ctx.wb.pkg, part }) };
       else if (d.kind === 'image' && ctx.wb.pkg && originalShapes.has(obj)) {
@@ -1033,9 +1059,23 @@
       if (cd && at(cd, 'fLocksWithSheet') === '0') d.unlocked = true;
       if (cd && at(cd, 'fPrintsWithSheet') === '0') d.noPrint = true;
       if (record) L.slicers.attach(d, record);
+      if (kept?.fallback && d.kind !== 'frame' && !owned.has(d.id)) {
+        d.keep ||= { source: ctx.wb.pkg.id, part };
+        d.keep.alternate = { xml: kept.xml, values: L.sheetObjects.alternateValues(d) };
+      }
       sh.drawings.push(d);
     }
+    if (!anchors && !sh.extra.drawingAlternates) sh.extra.ooxmlDrawingEmpty = true;
+    if (!standard && unshown) sh.extra.unshownObjects = unshown;
   }
+  /** an anchored object the model can't show (SmartArt, ink, a picture with no picture), kept as its original XML */
+  function keptFrame(xml, obj) {
+    const tree = XML.parse(xml), all = [tree, ...tree.getElementsByTagName('*')];
+    const cnv = all.find(e => e.localName === 'cNvPr'), uri = at(all.find(e => e.localName === 'graphicData'), 'uri') || '';
+    const label = /\/diagram$/.test(uri) ? 'IntelliArt' : obj?.localName === 'contentPart' || all.some(e => e.localName === 'contentPart') ? 'Ink' : 'Object';
+    return { kind: 'frame', id: num(cnv, 'id', 0), name: at(cnv, 'name') || '', descr: at(cnv, 'descr') || undefined, hidden: bool(cnv, 'hidden', false) || undefined, label, xml };
+  }
+  const FRAME_LOCKS = ['noGrp', 'noDrilldown', 'noSelect', 'noChangeAspect', 'noMove', 'noResize'];
   async function readDrawingObject(pkg, obj, rels, ctx, sh) {
     const nv = obj.children.find((c) => /^nv/.test(c.localName));
     const cNv = kid(nv, 'cNvPr');
@@ -1055,6 +1095,15 @@
       if (ln && !kid(ln, 'noFill')) d.lineXml = XML.serialize(ln);
       const src = kid(kid(obj, 'blipFill'), 'srcRect');
       if (src) d.crop = { l: num(src, 'l', 0) / 1000, t: num(src, 't', 0) / 1000, r: num(src, 'r', 0) / 1000, b: num(src, 'b', 0) / 1000 };
+      /* its colour adjustments, shown as Excel draws them (the file keeps them as they were) */
+      const fx = {};
+      for (const e of blip ? blip.children : []) {
+        if (e.localName === 'grayscl') fx.gray = true;
+        else if (e.localName === 'biLevel') fx.bw = true;
+        else if (e.localName === 'lum') { fx.bright = num(e, 'bright', 0) / 100000; fx.contrast = num(e, 'contrast', 0) / 100000; }
+        else if (e.localName === 'alphaModFix') fx.alpha = num(e, 'amt', 100000) / 100000;
+      }
+      if (Object.keys(fx).length) d.fx = fx;
       const hl = kid(cNv, 'hlinkClick'); if (hl) { const hr = rels.get(rid(hl, 'id')); if (hr) d.link = hr.raw; }
       return d;
     }
@@ -1077,13 +1126,27 @@
         }
         if (extras.length) d.chartParts = extras;
         if (L.xchart && L.xchart.read) { try { d.chart = L.xchart.read(XML.parse(xml), ctx.wb, sh); } catch (e) { d.chart = null; } }
+        /* the frame's own settings, which Ledger doesn't edit: its macro, title, locks, creation ID and hyperlink */
+        const locks = obj.getElementsByTagName('*').find((e) => e.localName === 'graphicFrameLocks');
+        const cid = cNv.getElementsByTagName('*').find((e) => e.localName === 'creationId');
+        const lockList = locks ? FRAME_LOCKS.filter((k) => at(locks, k) != null).map((k) => [k, at(locks, k)]) : [];
+        d.frame = { macro: at(obj, 'macro'), published: at(obj, 'fPublished'), title: at(cNv, 'title'), locks: lockList.length ? Object.fromEntries(lockList) : null, creationId: cid ? at(cid, 'id') : null };
+        const hl = kid(cNv, 'hlinkClick'); if (hl) { const hr = rels.get(rid(hl, 'id')); if (hr) d.link = hr.raw; }
         return d;
       }
       return null; /* SmartArt, slicers, timelines: not shown */
     }
     if (obj.localName === 'sp' || obj.localName === 'cxnSp' || obj.localName === 'grpSp') {
-      /* shapes and text boxes: keep their XML; images inside groups are not resolved */
+      /* shapes, text boxes and groups: keep their XML; a group's pictures are loaded to be drawn with it */
       const d = Object.assign(base, { kind: 'shape', xml: XML.serialize(obj), tag: obj.localName });
+      if (obj.localName === 'grpSp') {
+        const media = {};
+        for (const b of obj.getElementsByTagName('*').filter((e) => e.localName === 'blip')) {
+          const id = rid(b, 'embed'), r = id && rels.get(id);
+          if (r && !r.external && !media[id]) { const bytes = await pkg.bytes(r.target); if (bytes) media[id] = ctx.media(r.target, bytes); }
+        }
+        if (Object.keys(media).length) d.groupMedia = media;
+      }
       const txb = obj.getElementsByTagName('*').filter((e) => e.localName === 't');
       if (txb.length) d.text = txb.map((e) => e.textContent).join('');
       if (obj.localName === 'sp') {
@@ -1097,6 +1160,14 @@
     }
     return null;
   }
+  /** a Choice branch the reader can show: no slicers, chartex or ink, and only namespaces it reads */
+  function usableChoice(c) {
+    const req = (at(c, 'Requires') || '').split(/\s+/);
+    const inner = c.getElementsByTagName('*');
+    const bad = inner.some((e) => e.localName === 'graphicData' && /slicer|timeslicer|chartex|chartEx|ink/i.test(at(e, 'uri') || '')) || inner.some((e) => e.localName === 'contentPart');
+    const ok = req.every((r) => /^(a14|x14|x15|xr|xr2|xr3|x14ac|c14|c16|c16r2|c16r3|a16|mc|v|o|x)$/.test(r) || !r);
+    return ok && !bad;
+  }
   /** Markup Compatibility: drop the Choice branches we cannot render (slicers, chartex, ink) for their Fallback */
   function resolveAC(root, drawing) {
     const acs = root.getElementsByTagName('*').filter((e) => e.localName === 'AlternateContent').reverse();
@@ -1104,14 +1175,7 @@
       if (!ac.parentNode) continue;
       const ch = kids(ac, 'Choice');
       const fb = kid(ac, 'Fallback');
-      let pick = null;
-      for (const c of ch) {
-        const req = (at(c, 'Requires') || '').split(/\s+/);
-        const inner = c.getElementsByTagName('*');
-        const bad = inner.some((e) => e.localName === 'graphicData' && /slicer|timeslicer|chartex|chartEx|ink/i.test(at(e, 'uri') || '')) || inner.some((e) => e.localName === 'contentPart');
-        const ok = req.every((r) => /^(a14|x14|x15|xr|xr2|xr3|x14ac|c14|c16|c16r2|c16r3|a16|mc|v|o|x)$/.test(r) || !r);
-        if (ok && !bad) { pick = c; break; }
-      }
+      let pick = ch.find(usableChoice) || null;
       if (!pick) pick = fb || null;
       if (pick) {
         /* the lifted children lose the namespace declarations made on mc:AlternateContent / mc:Choice */
@@ -1139,7 +1203,7 @@
           if (!opts.password) { const err = new Error('password'); err.code = 'password'; throw err; }
           try { inner = await L.officeCrypto.decrypt(bytes, opts.password); } catch (e2) {
             const unsup = e2 && e2.message === 'unsupported';
-            const err = new Error(unsup ? 'This workbook is encrypted with a method Ledger does not support (only the AES encryption Excel 2007 and later use is supported).' : 'The password you supplied is not correct. Verify that the CAPS LOCK key is off and be sure to use the correct capitalization.');
+            const err = new Error(unsup ? N('This workbook is encrypted with a method Ledger does not support (only the AES encryption Excel 2007 and later use is supported).') : N('The password you supplied is not correct. Verify that the CAPS LOCK key is off and be sure to use the correct capitalization.'));
             err.code = unsup ? 'unsupported' : 'badpassword';
             throw err;
           }
@@ -1155,9 +1219,9 @@
     const off = Array.from(rootRels.values()).find((r) => r.type === 'officeDocument');
     let wbPart = off ? off.target : 'xl/workbook.xml';
     if (!pkg.has(wbPart)) wbPart = pkg.find('xl/workbook.xml') || Array.from(zip.keys()).find((k) => /workbook\.xml$/.test(k));
-    if (!wbPart) throw new Error('This file is not an Excel workbook.');
+    if (!wbPart) throw new Error(N('This file is not an Excel workbook.'));
     const wbEl = await pkg.xml(wbPart);
-    if (!wbEl) throw new Error('The workbook part is damaged.');
+    if (!wbEl) throw new Error(N('The workbook part is damaged.'));
     const wrels = await pkg.rels(wbPart);
     const wb = new M.Workbook();
     try { L.opc.attach(wb, await L.opc.open(zip)); }
@@ -1275,6 +1339,7 @@
     if (wb.active >= wb.sheets.length || wb.active < 0) wb.active = 0;
     if (wb.sheets[wb.active].state !== 'visible') wb.active = Math.max(0, wb.sheets.findIndex((s) => s.state === 'visible'));
     wb.extra.keepValues = L.preserve.values(wb);
+    wb.extra.inUse = L.preserve.inUse(wb);
     L.pivots.read(wb);
     L.slicers.read(wb);
     L.tableKeep.readWorkbook(wb);
@@ -1292,9 +1357,13 @@
     const names = kids(kid(eb, 'sheetNames'), 'sheetName').map((s) => at(s, 'val') || '');
     const book = { target, sheets: {}, sheetList: [], names: {} };
     names.forEach((n) => { const s = new M.Sheet(wb, n); s.external = true; book.sheets[n.toLowerCase()] = s; book.sheetList.push(s); });
+    /* a sheet Excel couldn't read (refreshError) or kept nothing of has no values to calculate with: formulas
+       that use it keep the results saved with the file, as Excel does when it can't update a link */
+    for (const s of book.sheetList) s.noCache = true;
     for (const sd of kids(kid(eb, 'sheetDataSet'), 'sheetData')) {
       const s = book.sheetList[num(sd, 'sheetId', 0)];
       if (!s) continue;
+      s.noCache = at(sd, 'refreshError') === '1' || at(sd, 'refreshError') === 'true';
       for (const row of kids(sd, 'row')) {
         for (const c of kids(row, 'cell')) {
           const p = F.parseCell(at(c, 'r') || '');
@@ -1308,11 +1377,17 @@
         }
       }
     }
-    for (const d of kids(kid(eb, 'definedNames'), 'definedName')) book.names[(at(d, 'name') || '').toLowerCase()] = { ref: (at(d, 'refersTo') || '').replace(/^=/, ''), sheetId: at(d, 'sheetId') };
+    /* its names: the workbook's own, and each sheet's (the same name may be defined on several sheets) */
+    book.scoped = {};
+    for (const d of kids(kid(eb, 'definedNames'), 'definedName')) {
+      const key = (at(d, 'name') || '').toLowerCase(), def = { ref: (at(d, 'refersTo') || '').replace(/^=/, ''), sheetId: at(d, 'sheetId') };
+      if (def.sheetId != null) (book.scoped[def.sheetId] = book.scoped[def.sheetId] || {})[key] = def;
+      if (def.sheetId == null || !book.names[key] || book.names[key].sheetId != null) book.names[key] = def;
+    }
     /* the book is addressed by its index ([1]) and by its file name */
     if (!wb.external) wb.external = {};
     wb.external[String(idx)] = book;
-    const fname = decodeURIComponent(String(target).split(/[\\/]/).pop() || '');
+    const fname = L.calc.bookFile(target);
     if (fname && !wb.external[fname]) wb.external[fname] = book;
     void ctx;
   }
@@ -1322,6 +1397,12 @@
     if (!el) return;
     const rels = await pkg.rels(part);
     const tc = color(path(el, 'sheetPr', 'tabColor')); if (tc) sh.tabColor = tc;
+    const pr = kid(el, 'sheetPr');
+    if (pr && at(pr, 'codeName')) sh.codeName = at(pr, 'codeName');
+    if (pr && at(pr, 'published') != null) sh.extra.published = at(pr, 'published');
+    /* (a chart sheet's protection has its own attributes: kept as they are) */
+    const sp = kid(el, 'sheetProtection');
+    if (sp) sh.extra.chartProtection = Object.assign({}, sp.attrs);
     const sv = path(el, 'sheetViews', 'sheetView');
     if (sv && at(sv, 'zoomScale')) sh.view.zoom = num(sv, 'zoomScale', 100);
     if (sv && at(sv, 'zoomToFit') === '1') sh.view.zoomToFit = true;
@@ -1330,6 +1411,7 @@
     const ps = kid(el, 'pageSetup');
     readPageSetup(ps, sh.print);
     L.preserve.keepPageSetup(sh, ps);
+    readHeaderFooter(kid(el, 'headerFooter'), sh.print);
     const dr = kid(el, 'drawing');
     if (dr) { const r = rels.get(rid(dr, 'id')); if (r) await readDrawing(pkg, r.target, sh, ctx); }
   }

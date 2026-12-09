@@ -284,6 +284,23 @@
     TE.lastSel = sel;
   };
   TE.currentSel = () => TE.getSel() || TE.lastSel || (TE.target() ? T.allRange(TE.target().tx) : null);
+  const rangeOf = (sel) => {
+    const root = TE.state && TE.state.root;
+    if (!root || !sel) return null;
+    const [an, ao] = toPoint(root, { p: sel.p0, o: sel.o0 }), [bn, bo] = toPoint(root, { p: sel.p1, o: sel.o1 });
+    const r = document.createRange();
+    try { r.setStart(an, ao); r.setEnd(bn, bo); } catch (e) { return null; }
+    return r;
+  };
+  /** where a part of the text being edited is on the screen (the Spelling dialog moves off it) */
+  TE.rangeRect = (sel) => { const r = rangeOf(sel); return r ? r.getBoundingClientRect() : null; };
+  /** a part of the text being edited shown selected while the keyboard is in a dialog (Spelling's), which the page's
+   *  own selection can't be; null clears it */
+  TE.mark = function (sel) {
+    if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight !== 'function') return;
+    const r = rangeOf(sel);
+    if (r) CSS.highlights.set('lectern-mark', new Highlight(r)); else CSS.highlights.delete('lectern-mark');
+  };
 
   /* ---------- session ---------- */
   TE.active = () => !!TE.state;
@@ -399,6 +416,7 @@
   TE.end = function () {
     const st = TE.state;
     if (!st) return;
+    TE.mark(null);
     const t = TE.target();
     TE.sync();
     TE.detach(true);
@@ -535,7 +553,7 @@
     if (!st) return;
     const t = e.inputType;
     if (t === 'historyUndo' || t === 'historyRedo') { e.preventDefault(); L.ui.exec(t === 'historyUndo' ? 'undo' : 'redo'); return; }
-    L.hist.push('Typing', 'type:' + st.id + ':' + (st.cell ? st.cell.join(',') : ''));
+    L.hist.push(L.N('Typing'), 'type:' + st.id + ':' + (st.cell ? st.cell.join(',') : ''));
     if (t === 'insertParagraph') { e.preventDefault(); TE.newParagraph(); return; }
     if (t === 'insertLineBreak') { e.preventDefault(); TE.insertText('\n', { asBreak: true }); return; }
     if (t === 'insertText' && e.data) {
@@ -582,20 +600,20 @@
     if (files.length && L.app) { TE.end(); L.app.insertPictureFiles(files); return; }
     const text = dt.getData('text/plain');
     if (!text) return;
-    L.hist.push('Paste');
+    L.hist.push(L.N('Paste'));
     TE.insertText(text.replace(/\r\n?/g, '\n').replace(/\t/g, '\t'));
   }
 
-  /* ---------- AutoCorrect ---------- */
-  const AC = {
-    '(c)': '©', '(r)': '®', '(tm)': '™', '(e)': '€', '...': '…', '-->': '→', '<--': '←', '==>': '⇒', '<==': '⇐', '<=>': '⇔', ':)': '☺', ':(': '☹',
-    teh: 'the', adn: 'and', taht: 'that', recieve: 'receive', seperate: 'separate', occured: 'occurred', definately: 'definitely', wich: 'which', thier: 'their',
-    becuase: 'because', accomodate: 'accommodate', acheive: 'achieve', beleive: 'believe', calender: 'calendar', goverment: 'government', untill: 'until', tommorow: 'tomorrow',
-    i: 'I', "dont": "don't", "doesnt": "doesn't", "cant": "can't", "wont": "won't", "isnt": "isn't", "didnt": "didn't",
-  };
-  TE.AUTOCORRECT = AC;
+  /* ---------- AutoCorrect: the replacement list of common/spell.js, with the user's entries (kept as a setting) ---------- */
+  const AC = (L.autocorrect = {});
+  let LIST = null;
+  AC.list = () => L.spell.autocorrectList();
+  AC.reload = () => { LIST = AC.list(); };
+  AC.setEntry = (from, to) => { L.spell.setAutocorrectEntry(from, to); AC.reload(); };
+  /* Options › Edit's AutoCorrect as you type turns all of it off; the AutoCorrect dialog each part */
   function autocorrect(typed) {
     if (!(L.app && L.app.opts.autocorrect)) return;
+    const o = L.app.opts;
     const s = window.getSelection();
     if (!s.rangeCount || !s.isCollapsed) return;
     const node = s.anchorNode;
@@ -607,10 +625,11 @@
     const word = m[1];
     let rep = null;
     const lower = word.toLowerCase();
-    if (AC[word] != null) rep = AC[word];
-    else if (AC[lower] != null && /^[a-z]/.test(word)) rep = AC[lower];
-    else if (/^[A-Z]{2}[a-z]{2,}$/.test(word)) rep = word[0] + word.slice(1).toLowerCase();
-    else if (L.app.opts.capSentence && /^[a-z]/.test(word)) {
+    if (!LIST) AC.reload();
+    if (o.acReplace !== false && LIST.has(word)) rep = LIST.get(word);
+    else if (o.acReplace !== false && LIST.has(lower) && /^[a-z]/.test(word)) rep = LIST.get(lower);
+    else if (o.twoCaps !== false && /^[A-Z]{2}[a-z]{2,}$/.test(word)) rep = word[0] + word.slice(1).toLowerCase();
+    else if (o.capSentence && /^[a-z]/.test(word)) {
       const t = TE.target();
       const sel = TE.getSel();
       if (t && sel) {
@@ -684,17 +703,17 @@
     if (T.collapsed(s)) {
       const w = T.wordAt(t.tx, { p: s.p0, o: s.o0 });
       if (w) {
-        L.hist.push(label || 'Format');
+        L.hist.push(label || L.N('Format'));
         T.mapRange(t.tx, w, fn);
         TE.rerender(s);
       } else {
         const base = T.propsAt(t.tx, { p: s.p0, o: s.o0 });
         const p = t.tx.ps[s.p0];
-        if (!T.len(p)) { L.hist.push(label || 'Format'); p.end = fn(Object.assign({}, p.end || base)); delete p.end.t; TE.rerender(s); }
+        if (!T.len(p)) { L.hist.push(label || L.N('Format')); p.end = fn(Object.assign({}, p.end || base)); delete p.end.t; TE.rerender(s); }
         else TE.pending = { at: { p: s.p0, o: s.o0 }, props: (() => { const r = fn(Object.assign({}, base, TE.pending ? TE.pending.props : {})); delete r.t; return r; })() };
       }
     } else {
-      L.hist.push(label || 'Format');
+      L.hist.push(label || L.N('Format'));
       T.mapRange(t.tx, s, fn);
       TE.rerender(s);
     }
@@ -760,7 +779,7 @@
     if (k === 'F2') { e.preventDefault(); const id = t.sh.id; TE.end(); E.select([id]); E.refocus(); return true; }
     if (k === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
-      L.hist.push('Typing', 'type:' + TE.state.id + ':' + (TE.state.cell ? TE.state.cell.join(',') : ''));
+      L.hist.push(L.N('Typing'), 'type:' + TE.state.id + ':' + (TE.state.cell ? TE.state.cell.join(',') : ''));
       if (e.shiftKey) TE.insertText('\n', { asBreak: true }); else TE.newParagraph();
       return true;
     }
@@ -768,7 +787,7 @@
       e.preventDefault();
       if (t.sh.type === 'table') { TE.moveCell(e.shiftKey ? -1 : 1); return true; }
       if (TE.atParaStart() || TE.multiPara() || e.shiftKey) L.ui.exec(e.shiftKey ? 'promote' : 'demote');
-      else { L.hist.push('Typing', 'type:' + TE.state.id + ':' + (TE.state.cell ? TE.state.cell.join(',') : '')); TE.insertText('\t'); }
+      else { L.hist.push(L.N('Typing'), 'type:' + TE.state.id + ':' + (TE.state.cell ? TE.state.cell.join(',') : '')); TE.insertText('\t'); }
       return true;
     }
     if (k === 'Backspace' && !e.ctrlKey && TE.atParaStart()) {
@@ -783,7 +802,7 @@
     const cells = E.cellSel, id = t.sh.id, cell = TE.state.cell;
     TE.detach();
     E.cellSel = cells;
-    L.hist.push('Clear');
+    L.hist.push(L.N('Clear'));
     F.forEachTx(t.sh, (tx) => { tx.ps = [Object.assign(L.clone(tx.ps[0]), { rs: [] })]; });
     E.cellSel = null;
     E.render({ keepEdit: false });
@@ -844,7 +863,7 @@
     const cells = E.cellSel;   /* a range of table cells: detaching ends it, but it is what gets formatted */
     if (editSnap) TE.detach();
     E.cellSel = cells;
-    L.hist.push(label || 'Format');
+    L.hist.push(label || L.N('Format'));
     for (const sh of shapes) {
       if (sh.type === 'wordart') { if (waFn) waFn(sh.wa); continue; }
       forEachTx(sh, (tx) => { T.mapRange(tx, T.allRange(tx), fn); for (const p of tx.ps) if (!p.rs.length) { p.end = fn(Object.assign({}, p.end || {})); delete p.end.t; } });

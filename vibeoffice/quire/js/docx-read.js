@@ -27,7 +27,17 @@
     let zip;
     try { zip = await L.zip.read(buffer); }
     catch (e) {
-      if (e.code === 'ole' && !e.encrypted && L.docbin) return L.docbin.read(e.bytes);
+      /* a Word 97-2003 document: read as the .docx Word would write for it (common/legacy/import.js) */
+      if (e.code === 'ole' && !e.encrypted && L.legacyImport && !opts.converted) {
+        const converted = await L.legacyImport.convert(e.bytes, opts.name, 'doc', { password: opts.password });
+        const res = await W.read(converted.pkg.buffer.slice(converted.pkg.byteOffset, converted.pkg.byteOffset + converted.pkg.byteLength), Object.assign({}, opts, { converted: true }));
+        const note = L.legacyImport.notice(converted, opts.name || '');
+        if (note) (res.warnings = res.warnings || []).push(note);
+        res.doc.converted = converted.format;
+        /* a password to open (not Office's default one) stays with the document, as Word keeps it on Save As */
+        if (opts.password) { res.doc.wasEncrypted = true; res.doc.openPassword = opts.password; }
+        return res;
+      }
       throw e;
     }
     const warnings = [];
@@ -163,13 +173,23 @@
           const mj = X.path(fs, 'majorFont', 'latin'), mn = X.path(fs, 'minorFont', 'latin');
           if (mj && at(mj, 'typeface')) doc.theme.major = at(mj, 'typeface');
           if (mn && at(mn, 'typeface')) doc.theme.minor = at(mn, 'typeface');
-          const mjEa = X.path(fs, 'majorFont', 'ea'), mnEa = X.path(fs, 'minorFont', 'ea');
-          doc.theme.majorEA = mjEa && at(mjEa, 'typeface'); doc.theme.minorEA = mnEa && at(mnEa, 'typeface');
+          /* the East Asian fonts: the theme's own (a:ea), else its font for the script of the document's East Asian
+             language (settings' themeFontLang: a Japanese Word's theme has <a:font script="Jpan" typeface="游明朝"/>) */
+          const setRel = relOfType('settings'), setX = setRel && (await xml(setRel.target));
+          const eaLang = String((setX && kid(setX, 'themeFontLang') && at(kid(setX, 'themeFontLang'), 'eastAsia')) || '').toLowerCase();
+          const script = /^ja/.test(eaLang) ? 'Jpan' : /^ko/.test(eaLang) ? 'Hang' : /^zh-(cn|sg)/.test(eaLang) ? 'Hans' : /^zh/.test(eaLang) ? 'Hant' : null;
+          const eaFont = (part) => {
+            const ea = X.path(fs, part, 'ea'), own = ea && at(ea, 'typeface');
+            const f = !own && script && kids(kid(fs, part) || fs).find((c) => c.localName === 'font' && at(c, 'script') === script);
+            return own || (f && at(f, 'typeface')) || '';
+          };
+          doc.theme.majorEA = eaFont('majorFont'); doc.theme.minorEA = eaFont('minorFont');
         }
       }
     }
     const dctx = { theme: doc.theme };
     const themeFont = (v) => (/^major/.test(v) ? doc.theme.major : doc.theme.minor);
+    const themeFontEA = (v) => (/^major/.test(v) ? doc.theme.majorEA : doc.theme.minorEA) || undefined;
 
     /* ---- colours ---- */
     function wColor(el, attr, themeAttr) {
@@ -226,10 +246,29 @@
     }
 
     /* ---- run properties ---- */
+    /** Word 2010's text effects (w14): fill, outline, shadow and glow; own: the properties each stands in place of
+        (a saved w14 effect belongs to them, docs/LOSSLESS_SAVE.md), so an edit of the colour drops the fill */
+    const W14FX = 'http://schemas.microsoft.com/office/word/2010/wordml', fxCtx = { get theme() { return doc.theme; }, alphaIsTransparency: true };
+    const emuPt = (v) => (+v || 0) / 12700;
+    function textEffect(r, c) {
+      const fx = r.fx = r.fx || {};
+      switch (c.localName) {
+        case 'textFill': { const f = X.fillIn(c, fxCtx); if (f) fx.fill = f; break; }
+        case 'textOutline': { const ln = X.line(c, fxCtx); if (ln) { fx.line = ln; if (ln.t !== 'none' && X.fillIn(c, fxCtx) && X.fillIn(c, fxCtx).t === 'grad') fx.line.grad = X.fillIn(c, fxCtx); } break; }
+        case 'shadow': case 'glow': {
+          const col = X.colorOf(c, fxCtx);
+          if (col) fx[c.localName] = c.localName === 'glow' ? { r: emuPt(X.at(c, 'rad')), c: col.c, a: col.a }
+            : { blur: emuPt(X.at(c, 'blurRad')), dist: emuPt(X.at(c, 'dist')), dir: (+X.at(c, 'dir') || 0) / 60000, c: col.c, a: col.a };
+          break;
+        }
+        default: break;
+      }
+    }
     function rPr(el) {
       const r = {};
       if (!el) return r;
       for (const c of el.children) {
+        if (c.namespaceURI === W14FX) { textEffect(r, c); continue; }
         if (![L.opc.NS.w, 'http://purl.oclc.org/ooxml/wordprocessingml/main'].includes(c.namespaceURI)) continue;
         switch (c.localName) {
           case 'rStyle': r.style = at(c, 'val'); break;
@@ -237,7 +276,7 @@
             const f = at(c, 'ascii') || at(c, 'hAnsi');
             const ft = at(c, 'asciiTheme') || at(c, 'hAnsiTheme');
             if (ft) r.font = themeFont(ft); else if (f) r.font = f;
-            if (at(c, 'eastAsia')) r.fontEA = at(c, 'eastAsia'); else if (at(c, 'eastAsiaTheme')) r.fontEA = themeFont(at(c, 'eastAsiaTheme'));
+            if (at(c, 'eastAsia')) r.fontEA = at(c, 'eastAsia'); else if (at(c, 'eastAsiaTheme') && themeFontEA(at(c, 'eastAsiaTheme'))) r.fontEA = themeFontEA(at(c, 'eastAsiaTheme'));
             if (at(c, 'cs')) r.fontCS = at(c, 'cs');
             if (at(c, 'hint')) r.hint = at(c, 'hint');
             break;
@@ -278,12 +317,16 @@
           case 'rPrChange': r.chg = Object.assign(rev(c), { old: rPr(kid(c, 'rPr')) }); break;
           case 'ins': r._ins = rev(c); break;
           case 'del': r._del = rev(c); break;
+          case 'moveTo': r._ins = rev(c, true); break;
+          case 'moveFrom': r._del = rev(c, true); break;
           default: break;
         }
       }
+      if (r.fx) r.fx.own = { color: r.color || null, outline: !!r.outline, shadow: !!r.shadow };
       return L.preserve.properties(r, el, 'rPr', propertyContext(el));
     }
-    const rev = (el) => ({ author: at(el, 'author') || 'Unknown', date: at(el, 'date') || '', id: num(el, 'id', 0) });
+    /* a tracked move is a deletion (moveFrom) and an insertion (moveTo) to edit; the writer keeps it a move inside its ranges (preserve.js, prepareMoves) */
+    const rev = (el, move) => Object.assign({ author: at(el, 'author') || 'Unknown', date: at(el, 'date') || '', id: num(el, 'id', 0) }, move ? { move: true } : {});
 
     /* ---- paragraph properties ---- */
     const JC = { start: 'left', end: 'right', left: 'left', right: 'right', center: 'center', both: 'both', distribute: 'distribute', justify: 'both', lowKashida: 'both', mediumKashida: 'both', highKashida: 'both', thaiDistribute: 'distribute' };
@@ -319,7 +362,8 @@
             if (at(c, 'line') != null) {
               const rule = at(c, 'lineRule') || 'auto';
               s.rule = rule;
-              s.line = rule === 'auto' ? num(c, 'line', 240) / 240 : tw(at(c, 'line'));
+              /* (Strict files give auto spacing as a measure too: line="12.95pt" is 259 twips, 1.08 lines) */
+              s.line = rule === 'auto' ? (at(c, 'line') == null ? 1 : tw(at(c, 'line')) * 20 / 240) : tw(at(c, 'line'));
             }
             p.sp = s;
             break;
@@ -376,15 +420,24 @@
     /* ---- styles ---- */
     const stylesRel = relOfType('styles');
     const stX = stylesRel ? await xml(stylesRel.target) : null;
-    const defaults = { rPr: { font: 'Times New Roman', sz: 10 }, pPr: {} };
+    /* Where a file names no default run properties (no styles part, no docDefaults or no rPrDefault) Word uses
+       Calibri 11 pt, and with no default paragraph properties 8 pt after and 1.08 lines; a default that is there
+       but leaves a value out keeps the format's own (Times New Roman, 10 pt, single). Word 2016, in every
+       compatibility mode; the writer then names them */
+    const dd = stX && kid(stX, 'docDefaults'), rd = dd && kid(dd, 'rPrDefault'), pd = dd && kid(dd, 'pPrDefault');
+    const defaults = { rPr: rd ? Object.assign({ font: 'Times New Roman', sz: 10 }, rPr(kid(rd, 'rPr'))) : { font: 'Calibri', sz: 11 },
+      pPr: pd ? pPr(kid(pd, 'pPr')) : { sp: { a: 8, line: 259 / 240, rule: 'auto' } } };
     const imported = {};
     if (stX) {
-      const dd = kid(stX, 'docDefaults');
-      if (dd) {
-        const rd = X.path(dd, 'rPrDefault', 'rPr'), pd = X.path(dd, 'pPrDefault', 'pPr');
-        Object.assign(defaults.rPr, rPr(rd));
-        defaults.pPr = pPr(pd);
-      }
+      /* Word's settings for the built-in styles the file doesn't define (gallery, visibility): written back as they
+         were, and given to a built-in style the writer adds because something uses it, as Word does */
+      const ls = kid(stX, 'latentStyles');
+      const flags = (e, prefix) => { const n = (name) => prefix ? 'def' + name[0].toUpperCase() + name.slice(1) : name; const prio = at(e, prefix ? 'defUIPriority' : 'uiPriority');
+        return { prio: prio != null ? +prio : undefined, semiHidden: X.bool(at(e, n('semiHidden'))), unhide: X.bool(at(e, n('unhideWhenUsed'))), q: X.bool(at(e, n('qFormat'))) }; };
+      if (ls) doc.keep.latentStyles = { fragment: L.opc.fragment(ls, propertyContext(ls)), def: flags(ls, true),
+        names: Object.fromEntries(kids(ls, 'lsdException').map((e) => [(at(e, 'name') || '').toLowerCase(), flags(e, false)])) };
+      doc.keep.styles = true;
+      let order = 0;
       for (const s of kids(stX, 'style')) {
         /* some generators omit styleId: Word then matches the style by name */
         const id = at(s, 'styleId') || (at(kid(s, 'name'), 'val') || '').replace(/\s+/g, '');
@@ -394,7 +447,9 @@
         if (X.bool(at(s, 'default'))) st.isDefault = true;
         if (X.bool(at(s, 'customStyle'))) st.custom = true; else st.builtin = true;
         if (kid(s, 'qFormat')) st.q = true;
+        if (at(kid(s, 'aliases'), 'val')) st.aliases = at(kid(s, 'aliases'), 'val');
         if (kid(s, 'semiHidden')) st.semiHidden = true;
+        if (kid(s, 'unhideWhenUsed')) st.unhide = true;
         if (kid(s, 'hidden')) st.hidden = true;
         if (kid(s, 'uiPriority')) st.prio = num(kid(s, 'uiPriority'), 'val', 99);
         if (kid(s, 'autoRedefine')) st.autoRedefine = true;
@@ -416,6 +471,9 @@
           }
         }
         if (type === 'numbering' && st.pPr.num) st.numStyle = true;
+        /* the style as the file has it: the writer keeps what Quire doesn't model, and the file's order */
+        L.preserve.properties(st, s, 'style', propertyContext(s));
+        st.x.order = order++;
         imported[id] = st;
       }
     }
@@ -445,6 +503,16 @@
       if (nid !== id && styles[id]) delete styles[id];
       styles[nid] = s;
     }
+    /* a built-in the file has under an id of its own (Überschrift1 named "heading 1", as Word writes in other languages) stays for
+       commands that ask for it by id, but names the file's style (sameAs): the writer leaves it out and writes its uses with the file's
+       style, since two styles of one name are not what Word writes and other readers give the file's paragraphs the second one's look */
+    const own = new Set(Object.values(imported));
+    const byName = new Map(Object.values(imported).map((s) => [s.type + ':' + String(s.name).toLowerCase(), s.id]));
+    for (const k of Object.keys(styles)) {
+      const other = !own.has(styles[k]) && byName.get(styles[k].type + ':' + String(styles[k].name).toLowerCase());
+      if (other && other !== k) styles[k].sameAs = other;
+    }
+    for (const s of Object.values(styles)) if (!own.has(s)) for (const f of ['basedOn', 'next', 'link']) if (styles[s[f]]?.sameAs) s[f] = styles[s[f]].sameAs;
     /* built-in heading styles not present in the file: inherit the document's Normal look but keep their emphasis */
     if (stX) {
       for (const k of Object.keys(styles)) {
@@ -467,6 +535,8 @@
     doc.defaults = defaults;
     if (!styles.Normal) styles.Normal = { id: 'Normal', name: 'Normal', type: 'paragraph', pPr: {}, rPr: {}, builtin: true, isDefault: true };
     styles.Normal.isDefault = true;
+    /* the built-ins Quire adds to a file's styles: the writer leaves out the ones nothing uses and nobody changed */
+    if (stX) doc.keep.catalogue = Object.fromEntries(Object.values(styles).filter((s) => !s.x).map((s) => [s.id, JSON.stringify(s)]));
 
     /* ---- media ---- */
     const mediaCache = new Map();
@@ -509,11 +579,15 @@
       }
     }
     const chartCache = new Map();
+    const CHART_DML = { kid: X.kid, kids: X.kids, at: X.at, num: X.num, path: X.path, desc: X.desc, fillIn: X.fillIn, line: X.line, runProps: X.runProps };
     async function loadChart(p) {
       if (chartCache.has(p)) return chartCache.get(p);
       const cx = await xml(p);
       let model = null;
-      try { model = X.chart(cx, dctx); } catch (e) { model = null; }
+      /* the model of charts read from files (common/chart-read.js); the simple one if that fails */
+      const cctx = Object.assign({}, dctx, { accent: (k) => X.schemeHex('accent' + k, dctx), fonts: { mj: doc.theme.major, mn: doc.theme.minor }, chartArea: L.chart.OFFICE_AREA });
+      try { model = L.chart.read && X.runProps ? L.chart.read(cx, CHART_DML, cctx) : null; } catch (e) { model = null; }
+      if (!model) try { model = X.chart(cx, dctx); } catch (e) { model = null; }
       /* keep the original parts so the chart round-trips unchanged */
       const files = [];
       const add = async (path) => { const e = get(path); if (e) files.push({ path, data: await e.bytes() }); };
@@ -631,6 +705,8 @@
       for (const c of setX.children) {
         switch (c.localName) {
           case 'defaultTabStop': s.defTab = tw(at(c, 'val')) || 36; break;
+          case 'characterSpacingControl': s.charSpacing = at(c, 'val'); break;
+          case 'themeFontLang': s.themeLang = { val: at(c, 'val') || undefined, eastAsia: at(c, 'eastAsia') || undefined, bidi: at(c, 'bidi') || undefined }; break;
           case 'evenAndOddHeaders': s.evenOdd = bool(c); break;
           case 'trackRevisions': s.track = bool(c); break;
           case 'mirrorMargins': s.mirror = bool(c); break;
@@ -713,10 +789,10 @@
           }
           case 'customXml': case 'ins': case 'moveTo': case 'smartTag': parseBlocks(c, ctx, out); break;
           case 'del': case 'moveFrom': parseBlocks(c, ctx, out); break;
-          case 'bookmarkStart': case 'permStart': ctx.pendingBm.push(L.preserve.rangeMarker(c, { pkg: doc.pkg, part: ctx.part })); break;
-          case 'bookmarkEnd': case 'permEnd': { const last = lastParaIn(out), item = L.preserve.rangeMarker(c, { pkg: doc.pkg, part: ctx.part }); if (last) last.runs.push(item); else ctx.pendingBm.push(item); break; }
+          case 'bookmarkStart': case 'permStart': case 'moveFromRangeStart': case 'moveToRangeStart': ctx.pendingBm.push(L.preserve.rangeMarker(c, { pkg: doc.pkg, part: ctx.part })); break;
+          case 'bookmarkEnd': case 'permEnd': case 'moveFromRangeEnd': case 'moveToRangeEnd': { const last = lastParaIn(out), item = L.preserve.rangeMarker(c, { pkg: doc.pkg, part: ctx.part }, last ? (out.at(-1)?.t === 'tbl' ? 'table' : true) : false); if (last) last.runs.push(item); else ctx.pendingBm.push(item); break; }
           case 'commentRangeStart': ctx.pendingBm.push(D.item('cs', { id: at(c, 'id') })); break;
-          case 'commentRangeEnd': { const last = lastParaIn(out); const it = D.item('ce', { id: at(c, 'id') }); if (last) last.runs.push(it); else ctx.pendingBm.push(it); break; }
+          case 'commentRangeEnd': { const last = lastParaIn(out); const it = D.item('ce', { id: at(c, 'id') }); if (last) last.runs.push(it); else ctx.pendingBm.push(it); (ctx.cmtEnds || (ctx.cmtEnds = new Map())).set(it.id, it); break; }
           case 'altChunk': out.push(L.preserve.opaqueBlock(c, ctx, doc, 'Embedded document')); break;
           default: break;
         }
@@ -727,9 +803,23 @@
     }
     const lastParaIn = (bl) => { for (let i = bl.length - 1; i >= 0; i--) { if (bl[i].t === 'p') return bl[i]; if (bl[i].t === 'tbl') return D.lastPara([bl[i]]); } return null; };
 
+    /* a paragraph's, run's or row's editing-session ids (w:rsid*) and paragraph ids (w14:paraId, w14:textId): kept as
+       they were, as Word 2016 places text per rsid run and Compare, Combine and comments use them */
+    const W14 = 'http://schemas.microsoft.com/office/word/2010/wordml';
+    const elementIds = (el) => {
+      let o = null;
+      for (const a of el.attributes) {
+        const name = (a.namespaceURI === L.opc.NS.w || a.namespaceURI === 'http://purl.oclc.org/ooxml/wordprocessingml/main') && /^rsid/.test(a.localName) ? 'w:' + a.localName
+          : a.namespaceURI === W14 && (a.localName === 'paraId' || a.localName === 'textId') ? 'w14:' + a.localName : null;
+        if (name) (o || (o = {}))[name] = a.value;
+      }
+      return o;
+    };
     function parseP(el, ctx) {
       const pp = kid(el, 'pPr');
       const p = D.para([], pPr(pp), {});
+      const pids = elementIds(el);
+      if (pids) p.ids = pids;
       if (p.pPr.style) p.pPr.style = rn(p.pPr.style);
       if (p.pPr.style === 'Normal') delete p.pPr.style;
       if (pp) {
@@ -756,8 +846,35 @@
       return D.item('br', { type: type === 'page' ? 'page' : type === 'column' ? 'column' : 'line',
         clear: at(el, 'clear') || undefined, ...(recovered ? { recoveredPlacement: true } : {}) }, props);
     }
+    /* A field whose instructions hold more than text (nested fields, a picture: { IF { PAGE } = 1 "<logo>" }) keeps
+       those runs as they were, written back while its instruction is unchanged. Only runs that are siblings of the
+       field's begin and separate runs; anything else between them (a bookmark) leaves the field as plain text. */
+    function complexInstructions(parent, ctx) {
+      if (!doc.pkg) return;
+      const list = kids(parent), chars = r => kids(r, 'fldChar').map((f) => at(f, 'fldCharType'));
+      const only = (r, names) => kids(r).every((k) => names.includes(k.localName));
+      for (let i = 0; i < list.length; i++) {
+        const r = list[i];
+        if (r.localName !== 'r' || !only(r, ['rPr', 'fldChar']) || chars(r).join() !== 'begin') continue;
+        let depth = 1, complex = false, j = i + 1;
+        const region = [];
+        for (; j < list.length; j++) {
+          const c = list[j];
+          if (c.localName === 'proofErr') { region.push(c); continue; }
+          if (c.localName !== 'r') { complex = false; break; }
+          const types = chars(c);
+          if (depth === 1 && types.length === 1 && types[0] !== 'begin' && only(c, ['rPr', 'fldChar'])) break;
+          for (const type of types) depth += type === 'begin' ? 1 : type === 'end' ? -1 : 0;
+          if (depth < 1) { complex = false; break; }
+          if (!only(c, ['rPr', 'instrText', 'delInstrText'])) complex = true;
+          region.push(c);
+        }
+        if (complex && j < list.length) (ctx.instructions || (ctx.instructions = new Map())).set(r, region.map((e) => L.opc.fragment(L.opc.parse(L.opc.raw(e)), { pkg: doc.pkg, part: ctx.part })));
+      }
+    }
     function parseInline(el, p, ctx, inh) {
       const ac = L.preserve.readAlternates(el, p.runs, ctx, doc, 'inline', inh);
+      complexInstructions(el, ctx);
       for (const c of el.children) {
         const from = p.runs.length;
         switch (c.localName) {
@@ -773,8 +890,8 @@
             parseInline(c, p, ctx, Object.assign({}, inh, { link: link.url || link.anchor ? link : undefined }));
             break;
           }
-          case 'ins': case 'moveTo': parseInline(c, p, ctx, Object.assign({}, inh, { ins: rev(c) })); break;
-          case 'del': case 'moveFrom': parseInline(c, p, ctx, Object.assign({}, inh, { del: rev(c) })); break;
+          case 'ins': case 'moveTo': parseInline(c, p, ctx, Object.assign({}, inh, { ins: rev(c, c.localName === 'moveTo') })); break;
+          case 'del': case 'moveFrom': parseInline(c, p, ctx, Object.assign({}, inh, { del: rev(c, c.localName === 'moveFrom') })); break;
           case 'fldSimple': {
             const instr = at(c, 'instr') || '';
             const f = 'f' + ++fid;
@@ -782,7 +899,7 @@
             if (ty === 'HYPERLINK') { parseInline(c, p, ctx, Object.assign({}, inh, { link: parseHyperInstr(instr) })); break; }
             const firstR = kid(c, 'r');
             const base = firstR ? rPr(kid(firstR, 'rPr')) : {};
-            p.runs.push(D.item('fb', { fid: f, instr }, L.clone(base)));
+            p.runs.push(D.item('fb', { fid: f, instr, ...X.bool(at(c, 'fldLock')) && { lock: true }, ...X.bool(at(c, 'dirty')) && { dirty: true } }, L.clone(base)));
             p.runs.push(D.item('fs', { fid: f }, L.clone(base)));
             parseInline(c, p, ctx, inh);
             p.runs.push(D.item('fe', { fid: f }, L.clone(base)));
@@ -801,9 +918,13 @@
             if (control) p.runs.push(D.item('sdte', { key: control.key }));
             break;
           }
-          case 'bookmarkStart': case 'bookmarkEnd': case 'permStart': case 'permEnd': p.runs.push(L.preserve.rangeMarker(c, { pkg: doc.pkg, part: ctx.part })); break;
+          case 'bookmarkStart': case 'bookmarkEnd': case 'permStart': case 'permEnd': case 'moveFromRangeStart': case 'moveFromRangeEnd': case 'moveToRangeStart': case 'moveToRangeEnd': p.runs.push(L.preserve.rangeMarker(c, { pkg: doc.pkg, part: ctx.part })); break;
           case 'commentRangeStart': p.runs.push(D.item('cs', { id: at(c, 'id') })); ctx.cmtOpen.add(at(c, 'id')); break;
-          case 'commentRangeEnd': p.runs.push(D.item('ce', { id: at(c, 'id') })); ctx.cmtSeen = ctx.cmtSeen || new Set(); ctx.cmtSeen.add(at(c, 'id')); break;
+          case 'commentRangeEnd': {
+            const ce = D.item('ce', { id: at(c, 'id') }), first = ctx.cmtRefFirst?.get(ce.id);
+            if (first && first.p === p && first.at === p.runs.length) { ce.ref = { ...first.ref, first: true }; ctx.cmtRefFirst.delete(ce.id); }
+            p.runs.push(ce); ctx.cmtSeen = ctx.cmtSeen || new Set(); ctx.cmtSeen.add(ce.id); (ctx.cmtEnds || (ctx.cmtEnds = new Map())).set(ce.id, ce); break;
+          }
           case 'oMath': case 'oMathPara': p.runs.push(mathItem(c)); break;
           case 'r_': break;
           default: break;
@@ -818,13 +939,15 @@
       return D.item('raw', { math: true, text, xml: new XMLSerializer().serializeToString(c), para: c.localName === 'oMathPara' }, sz ? { sz } : {});
     }
     function parseHyperInstr(instr) {
-      const link = {};
-      const m = /HYPERLINK\s+(?:"([^"]*)"|(\S+))?/i.exec(instr);
-      if (m && (m[1] || m[2]) && !/^\\/.test(m[2] || '')) link.url = m[1] || m[2];
-      const l = /\\l\s+"([^"]*)"/.exec(instr);
-      if (l) link.anchor = l[1];
-      const o = /\\o\s+"([^"]*)"/.exec(instr);
-      if (o) link.tip = o[1];
+      /* in a quoted argument \" is a quote and \\ a backslash; a path's doubled backslashes stay as they are in the address;
+         an argument whose closing quote is missing runs to the end of the code, as LibreOffice reads it */
+      const link = {}, quoted = '"((?:[^"\\\\]|\\\\.)*?)(?:"|\\s*$)', plain = (s) => s.replace(/\\(.)/g, '$1');
+      const m = new RegExp('HYPERLINK\\s+(?:' + quoted + '|(\\S+))?', 'i').exec(instr);
+      if (m && (m[1] || m[2]) && !/^\\/.test(m[2] || '')) link.url = m[1] ? m[1].replace(/\\"/g, '"') : m[2];
+      const l = new RegExp('\\\\l\\s+' + quoted).exec(instr);
+      if (l) link.anchor = plain(l[1]);
+      const o = new RegExp('\\\\o\\s+' + quoted).exec(instr);
+      if (o) link.tip = plain(o[1]);
       return link.url || link.anchor ? link : undefined;
     }
     function topField(ctx) { return ctx.fstack[ctx.fstack.length - 1]; }
@@ -832,6 +955,7 @@
     function fieldLink(ctx) { for (let i = ctx.fstack.length - 1; i >= 0; i--) if (ctx.fstack[i].link && ctx.fstack[i].phase === 'result') return ctx.fstack[i].link; return undefined; }
 
     function parseRun(r, p, ctx, inh) {
+      const rids = elementIds(r), first = p.runs.length;
       const base = rPr(kid(r, 'rPr'));
       delete base._ins; delete base._del;
       if (base.style) base.style = rn(base.style);
@@ -845,10 +969,12 @@
         p.runs.push(it);
       };
       const text = s => { if (s) push(D.text(s, base)); };
-      let customMark = false;
+      let customMark = false, instrRun = null;
       const ac = L.preserve.readAlternates(r, p.runs, ctx, doc, 'run', base);
       for (const c of r.children) {
         const from = p.runs.length;
+        // inside field instructions only the field code counts (an object there is kept with its field: complexInstructions)
+        if (inInstr(ctx) && !['rPr', 'fldChar', 'instrText', 'delInstrText'].includes(c.localName)) { if (ctx.fstack[0]) ctx.fstack[0].complex = true; continue; }
         switch (c.localName) {
           case 'rPr': break;
           case 't': {
@@ -876,9 +1002,10 @@
           case 'fldChar': {
             const ty = at(c, 'fldCharType');
             if (ty === 'begin') {
-              if (inInstr(ctx)) { ctx.fstack.push({ nested: true, phase: 'instr' }); break; }
+              if (inInstr(ctx)) { if (ctx.fstack[0]) ctx.fstack[0].complex = true; ctx.fstack.push({ nested: true, phase: 'instr' }); break; }
               const f = 'f' + ++fid;
               const item = D.item('fb', { fid: f, instr: '' }, L.clone(base));
+              if (ctx.instructions?.has(r)) item.instrKeep = { runs: ctx.instructions.get(r) };
               if (X.bool(at(c, 'fldLock'))) item.lock = true;
               const ffd = kid(c, 'ffData');
               if (ffd) {
@@ -887,6 +1014,12 @@
                 if (cb) { ff.type = 'checkbox'; ff.def = bool(kid(cb, 'default'), false); ff.checked = kid(cb, 'checked') ? bool(kid(cb, 'checked')) : ff.def; ff.size = kid(cb, 'size') ? num(kid(cb, 'size'), 'val', 20) / 2 : null; }
                 else if (ti) { ff.type = 'text'; ff.def = at(kid(ti, 'default'), 'val') || ''; ff.maxLength = num(kid(ti, 'maxLength'), 'val', 0); ff.format = at(kid(ti, 'format'), 'val') || ''; ff.textType = at(kid(ti, 'type'), 'val') || 'regular'; }
                 else if (dd) { ff.type = 'dropdown'; ff.entries = kids(dd, 'listEntry').map((e) => at(e, 'val')); ff.result = num(kid(dd, 'result'), 'val', 0); }
+                // the settings Quire doesn't edit, written back as they were
+                if (kid(ffd, 'label')) ff.label = num(kid(ffd, 'label'), 'val', 0);
+                if (kid(ffd, 'tabIndex')) ff.tabIndex = num(kid(ffd, 'tabIndex'), 'val', 0);
+                if (kid(ffd, 'enabled') && !bool(kid(ffd, 'enabled'), true)) ff.disabled = true;
+                if (kid(ffd, 'calcOnExit') && bool(kid(ffd, 'calcOnExit'), true)) ff.calcOnExit = true;
+                for (const k of ['entryMacro', 'exitMacro']) if (kid(ffd, k)) ff[k] = at(kid(ffd, k), 'val') || '';
                 if (kid(ffd, 'helpText')) ff.help = at(kid(ffd, 'helpText'), 'val');
                 if (kid(ffd, 'statusText')) ff.status = at(kid(ffd, 'statusText'), 'val');
                 item.ff = ff;
@@ -899,18 +1032,34 @@
               if (!t) break;
               if (t.nested) { t.phase = 'result'; break; }
               t.phase = 'result';
+              if (t.item.instrKeep) t.item.instrKeep.instr = t.item.instr;
+              else if (t.complex) t.item.instrFlattened = true;
               const fty = D.fieldType(t.item.instr);
               if (fty === 'HYPERLINK') { t.link = parseHyperInstr(t.item.instr); if (t.link) { ctx.dropFids.add(t.fid); } }
               p.runs.push(D.item('fs', { fid: t.fid }, L.clone(base)));
             } else if (ty === 'end') {
               const t = ctx.fstack.pop();
               if (!t || t.nested) break;
+              if (t.phase === 'instr' && t.item.instrKeep) t.item.instrKeep.instr = t.item.instr;
+              else if (t.phase === 'instr' && t.complex) t.item.instrFlattened = true;
               if (t.phase === 'instr' && D.fieldType(t.item.instr) === 'HYPERLINK') ctx.dropFids.add(t.fid);
               p.runs.push(D.item('fe', { fid: t.fid }, L.clone(base)));
             }
             break;
           }
-          case 'instrText': { const t = topField(ctx); if (t && t.phase === 'instr' && !t.nested && ctx.fstack.filter((f) => f.phase === 'instr').length === 1) t.item.instr += c.textContent; break; }
+          case 'instrText': {
+            const t = topField(ctx);
+            if (!(t && t.phase === 'instr' && !t.nested && ctx.fstack.filter((f) => f.phase === 'instr').length === 1)) break;
+            t.item.instr += c.textContent;
+            // the instruction's runs as they were (Word formats the result from them), written back while it is unchanged
+            if (instrRun?.field === t.item) { instrRun.run.text += c.textContent; break; }
+            const rp = L.clone(base);
+            delete rp.link; delete rp.ins; delete rp.del;
+            instrRun = { field: t.item, run: { rPr: rp, text: c.textContent } };
+            if (rids) instrRun.run.ids = rids;
+            (t.item.instrRuns || (t.item.instrRuns = [])).push(instrRun.run);
+            break;
+          }
           case 'delInstrText': { const t = topField(ctx); if (t && t.phase === 'instr' && !t.nested) t.item.instr += c.textContent; break; }
           case 'footnoteReference': case 'endnoteReference': {
             const kind = c.localName === 'footnoteReference' ? 'fn' : 'en';
@@ -929,6 +1078,19 @@
             // A reference may precede its real range. Point comments have virtual
             // editor boundaries, but must not add duplicate OOXML range IDs.
             if (!ctx.cmtRanges.has(id)) { p.runs.push(D.item('cs', { id, point: true })); p.runs.push(D.item('ce', { id, point: true })); }
+            // the reference run's properties and ids, and the comment marks Word wrote between the range's end and it
+            // (overlapping comments ending together: their ends, then their references), written back the same way;
+            // a reference right before its range's end stays there
+            const end = p.runs.findLastIndex(it => it.t === 'ce' && it.id === id), ce = p.runs[end] || ctx.cmtEnds?.get(id);
+            const rp = L.clone(base);
+            delete rp.link; delete rp.ins; delete rp.del;
+            const ref = { rPr: rp, seq: ctx.cmtRefs = (ctx.cmtRefs || 0) + 1 };
+            if (rids) ref.ids = rids;
+            if (ce && !ce.ref) {
+              const between = end < 0 ? [] : p.runs.slice(end + 1);
+              if (between.length && between.every(it => it.t === 'cs' || it.t === 'ce')) ref.skip = between.length;
+              ce.ref = ref;
+            } else if (!ce) (ctx.cmtRefFirst || (ctx.cmtRefFirst = new Map())).set(id, { p, at: p.runs.length, ref });
             break;
           }
           case 'drawing': { const it = parseDrawing(c, ctx, base); push(L.preserve.keepObject(it, c, ctx, doc, it?.diagram ? 'SmartArt' : it?.alt || 'Drawing')); break; }
@@ -963,6 +1125,7 @@
         const txt = descAll(r, 't').map((x) => x.textContent).join('');
         if (txt) { customMark.custom = txt; const last = p.runs[p.runs.length - 1]; if (last && last.t === 'text' && last.text === txt) p.runs.pop(); }
       }
+      if (rids) for (let k = first; k < p.runs.length; k++) p.runs[k].ids = rids;
     }
 
     /* ---- tables ---- */
@@ -1041,29 +1204,42 @@
       }
       return o;
     }
+    const RANGE_MARK = /^(bookmarkStart|bookmarkEnd|permStart|permEnd|move(?:From|To)Range(?:Start|End)|commentRangeStart|commentRangeEnd)$/;
     function parseTbl(el, ctx) {
       const tp = tblPr(kid(el, 'tblPr'));
       L.preserve.properties(tp, kid(el, 'tblPr'), 'tblPr', { pkg: doc.pkg, part: ctx.part });
-      const grid = kids(kid(el, 'tblGrid'), 'gridCol').map((g) => tw(at(g, 'w')));
+      const grid = kids(kid(el, 'tblGrid'), 'gridCol').map((g) => tw(at(g, 'w'))), gridSignature = JSON.stringify(grid);
       const rows = [];
       const rowAlternates = L.preserve.readAlternates(el, rows, ctx, doc, 'row');
       const rowEls = [];
       const rowControls = [], rowModels = new Map(), emptyRows = [];
-      const collectRows = (parent) => { for (const c of parent.children) { if (c.localName === 'tr') rowEls.push(c); else if (c.localName === 'sdt') { const sc = kid(c, 'sdtContent'); if (sc) { const n = rowEls.length; collectRows(sc); rowControls.push({ control: L.preserve.control(c, ctx, doc), elements: rowEls.slice(n) }); } } else if (c.localName === 'customXml' || c.localName === 'ins' || c.localName === 'del') collectRows(c); else if (c.namespaceURI === 'urn:vibeoffice:keep' && L.opc.alternate(c) && L.opc.alternate(c) !== L.opc.alternate(el)) emptyRows.push({ el: c, index: rowEls.length }); } };
+      const collectRows = (parent) => { for (const c of parent.children) { if (c.localName === 'tr' || RANGE_MARK.test(c.localName)) rowEls.push(c); else if (c.localName === 'sdt') { const sc = kid(c, 'sdtContent'); if (sc) { const n = rowEls.length; collectRows(sc); rowControls.push({ control: L.preserve.control(c, ctx, doc), elements: rowEls.slice(n) }); } } else if (c.localName === 'customXml' || c.localName === 'ins' || c.localName === 'del') collectRows(c); else if (c.namespaceURI === 'urn:vibeoffice:keep' && L.opc.alternate(c) && L.opc.alternate(c) !== L.opc.alternate(el)) emptyRows.push({ el: c, index: rowEls.length }); } };
       collectRows(el);
+      // A bookmark, permission or comment boundary between rows or cells: a start goes to the next cell's first
+      // paragraph, an end to the previous cell's last one (Word reads them at those places)
+      let lastPara = null;
+      const rangeMark = (c, level) => {
+        const item = /^comment/.test(c.localName) ? D.item(c.localName === 'commentRangeStart' ? 'cs' : 'ce', { id: at(c, 'id') }) : L.preserve.rangeMarker(c, { pkg: doc.pkg, part: ctx.part }, lastPara ? level : false);
+        if (/Start$/.test(c.localName) || !lastPara) ctx.pendingBm.push(item); else lastPara.runs.push(item);
+      };
       for (const tr of rowEls) {
-        const rp = trPr(kid(tr, 'trPr'));
+        if (RANGE_MARK.test(tr.localName)) { rangeMark(tr, 'row'); continue; }
+        const rp = L.preserve.properties(trPr(kid(tr, 'trPr')), kid(tr, 'trPr'), 'trPr', { pkg: doc.pkg, part: ctx.part });
         const ex = kid(tr, 'tblPrEx');
         const cells = [];
         const cellAlternates = L.preserve.readAlternates(tr, cells, ctx, doc, 'cell');
         const cellEls = [];
         const cellControls = [], cellModels = new Map(), emptyCells = [];
         const cellBound = new Map(); /* cell-level content controls bound to a data store */
-        const collectCells = (parent) => { for (const c of parent.children) { if (c.localName === 'tc') cellEls.push(c); else if (c.localName === 'sdt') { const sc = kid(c, 'sdtContent'); if (sc) { const n0 = cellEls.length; collectCells(sc); const bv = boundText(kid(c, 'sdtPr')); if (bv != null && cellEls.length === n0 + 1) cellBound.set(cellEls[n0], bv); cellControls.push({ control: L.preserve.control(c, ctx, doc), elements: cellEls.slice(n0) }); } } else if (c.localName === 'customXml') collectCells(c); else if (c.namespaceURI === 'urn:vibeoffice:keep' && L.opc.alternate(c) && L.opc.alternate(c) !== L.opc.alternate(tr)) emptyCells.push({ el: c, index: cellEls.length }); } };
+        const collectCells = (parent) => { for (const c of parent.children) { if (c.localName === 'tc' || RANGE_MARK.test(c.localName)) cellEls.push(c); else if (c.localName === 'sdt') { const sc = kid(c, 'sdtContent'); if (sc) { const n0 = cellEls.length; collectCells(sc); const bv = boundText(kid(c, 'sdtPr')); if (bv != null && cellEls.length === n0 + 1) cellBound.set(cellEls[n0], bv); cellControls.push({ control: L.preserve.control(c, ctx, doc), elements: cellEls.slice(n0) }); } } else if (c.localName === 'customXml') collectCells(c); else if (c.namespaceURI === 'urn:vibeoffice:keep' && L.opc.alternate(c) && L.opc.alternate(c) !== L.opc.alternate(tr)) emptyCells.push({ el: c, index: cellEls.length }); } };
         collectCells(tr);
         for (const tc of cellEls) {
+          if (RANGE_MARK.test(tc.localName)) { rangeMark(tc, 'cell'); continue; }
           const cp = tcPr(kid(tc, 'tcPr'));
+          /* the cell's width is kept as the file has it (a percentage, auto) while the table's grid is unchanged */
+          if (kid(tc, 'tcPr')) { cp._grid = gridSignature; L.preserve.properties(cp, kid(tc, 'tcPr'), 'tcPr', { pkg: doc.pkg, part: ctx.part }); delete cp._grid; }
           const blocks = parseBlocks(tc, ctx);
+          lastPara = blocks.filter((b) => b.t === 'p').at(-1) || lastPara;
           if (cellBound.has(tc)) { const ps = blocks.filter((b) => b.t === 'p'); if (ps.length === 1) ps[0].runs = boundRuns(cellBound.get(tc), ps[0].runs); }
           if (!blocks.length || blocks[blocks.length - 1].t !== 'p') { const sp = D.para(); if (blocks.length) sp.synth = true; blocks.push(sp); }
           cells.push({ id: D.nid(), tcPr: cp, blocks });
@@ -1086,7 +1262,11 @@
         if (!cells.length) continue;
         L.preserve.emptyAlternates(emptyCells, cellEls.map(e => cellModels.get(e)).map(c => cells.includes(c) ? c : null), ctx, doc);
         const row = { id: D.nid(), trPr: rp, cells };
+        const tids = elementIds(tr);
+        if (tids) row.ids = tids;
         if (ex) { const xp = tblPr(ex); if (xp.borders) row.exBorders = xp.borders; }
+        /* the row's exceptions to the table's properties as the file has them (margins, shading, width, …); Quire models the borders */
+        if (ex) row.ex = L.preserve.properties({ borders: row.exBorders }, ex, 'tblPrEx', { pkg: doc.pkg, part: ctx.part });
         rows.push(row);
         rowModels.set(tr, row);
         rowAlternates.add(tr, rows.length - 1);
@@ -1109,6 +1289,9 @@
       g = g.map((x) => (x > 0 ? L.round(x, 2) : 4));
       const t = D.table(rows, g, tp);
       if (grid.length !== g.length || grid.some((w, i) => Math.abs(w - g[i]) > 0.0001)) t.keep = { gridRepair: true };
+      /* a tracked change to the columns is written back while the columns are as read */
+      const gridChange = kid(kid(el, 'tblGrid'), 'tblGridChange');
+      if (gridChange) t.keep = Object.assign(t.keep || {}, { gridChange: { fragment: L.opc.fragment(gridChange, { pkg: doc.pkg, part: ctx.part }), grid: gridSignature } });
       return t;
     }
 
@@ -1222,6 +1405,10 @@
       it.rPr = base;
       it.w = it.w || w; it.h = it.h || h;
       if (docPr) { if (at(docPr, 'descr')) it.alt = at(docPr, 'descr'); if (at(docPr, 'name')) it.name = at(docPr, 'name'); if (at(docPr, 'title')) it.title = at(docPr, 'title'); if (X.bool(at(docPr, 'hidden'))) it.hidden = true; const hl = kid(docPr, 'hlinkClick'); if (hl) { const r = rid(hl); if (r && ctx.rels[r]) it.link = { url: ctx.rels[r].raw }; } }
+      /* room Word keeps around the object for its effects (shadow, glow, a turned picture's corners): margins inline,
+         more distance from the text when it floats */
+      const ee = kid(inl, 'effectExtent'), eff = ee && { l: emu(num(ee, 'l', 0)), t: emu(num(ee, 't', 0)), r: emu(num(ee, 'r', 0)), b: emu(num(ee, 'b', 0)) };
+      if (eff && (eff.l || eff.t || eff.r || eff.b)) it.eff = eff;
       if (inl.localName === 'anchor') it.float = floatOf(inl);
       return it;
     }
@@ -1283,6 +1470,9 @@
       if (tx) { it.tb = textBoxBlocks(tx, ctx); if (at(tx, 'id') != null) it.tbId = at(tx, 'id'); }
       const ltx = kid(wsp, 'linkedTxbx');
       if (ltx && !tx) it.tbLink = { id: at(ltx, 'id'), seq: +at(ltx, 'seq') || 1 };
+      /* text in a shape that isn't a text box (an AutoShape with text: wps:cNvSpPr without txBox) */
+      const nv = kid(wsp, 'cNvSpPr');
+      if ((tx || ltx) && !(nv && X.bool(at(nv, 'txBox')))) it.txBox = false;
       const bp = kid(wsp, 'bodyPr');
       if (bp) {
         it.ins = { l: at(bp, 'lIns') != null ? emu(at(bp, 'lIns')) : 7.2, t: at(bp, 'tIns') != null ? emu(at(bp, 'tIns')) : 3.6, r: at(bp, 'rIns') != null ? emu(at(bp, 'rIns')) : 7.2, b: at(bp, 'bIns') != null ? emu(at(bp, 'bIns')) : 3.6 };
@@ -1290,7 +1480,12 @@
         if (at(bp, 'vert') && at(bp, 'vert') !== 'horz') it.vert = at(bp, 'vert');
         if (kid(bp, 'spAutoFit')) it.autofit = true;
         const warp = kid(bp, 'prstTxWarp');
-        if (warp && at(warp, 'prst') && at(warp, 'prst') !== 'textNoShape') it.warp = at(warp, 'prst');
+        if (warp && at(warp, 'prst') && at(warp, 'prst') !== 'textNoShape') {
+          it.warp = at(warp, 'prst');
+          const adj = {};
+          for (const gd of kids(kid(warp, 'avLst'))) { const m = /^val\s+(-?\d+)/.exec(at(gd, 'fmla') || ''); if (m && at(gd, 'name')) adj[at(gd, 'name')] = +m[1]; }
+          if (Object.keys(adj).length) it.warpAdj = adj;
+        }
         if (at(bp, 'wrap') === 'none') it.noWrap = true;
       }
       if (refs.fontColor) it.fontColor = refs.fontColor;
@@ -1305,10 +1500,11 @@
         const rPrEl = rEl && kid(rEl, 'rPr');
         const tf = rPrEl && kid(rPrEl, 'textFill');
         const to = rPrEl && kid(rPrEl, 'textOutline');
-        const tfill = tf ? X.fillIn(tf, mctx) : null;
+        const wctx = Object.assign({}, mctx, { alphaIsTransparency: true });   // (w14's alpha is a transparency)
+        const tfill = tf ? X.fillIn(tf, wctx) : null;
         it.wordart = { text, font: rp.font || 'Arial Black', sz: rp.sz || 36, b: rp.b || undefined, i: rp.i || undefined };
         it.fill = tfill || (rp.color && rp.color !== 'auto' ? { t: 'solid', c: '#' + rp.color, a: 1 } : { t: 'solid', c: '#000000', a: 1 });
-        if (to) { const ol = X.line(to, mctx); if (ol && ol.t !== 'none') it.line = ol; else it.line = { t: 'none' }; } else it.line = { t: 'none' };
+        if (to) { const ol = X.line(to, wctx); if (ol && ol.t !== 'none') it.line = ol; else it.line = { t: 'none' }; } else it.line = { t: 'none' };
         if (!it.warp) it.warp = 'textPlain';
         delete it.tb;
         delete it.ins;
@@ -1382,10 +1578,11 @@
     }
     function smartArtItem(relIds, mctx, w, h, ctx) {
       /* SmartArt: use the pre-rendered drawing part (shapes with DrawingML text) */
+      /* its own drawing, named by its data's dataModelExt (a part with several diagrams has a drawing for each) */
       let dpath = null;
-      const dm = ctx.rels[rid(relIds, 'dm')];
-      for (const r of Object.values(ctx.rels)) if (r.type === 'diagramDrawing') { dpath = r.target; break; }
-      void dm;
+      const dm = ctx.rels[rid(relIds, 'dm')], ext = dm && desc(xmlCache.get(dm.target), 'dataModelExt'), own = ext && ctx.rels[at(ext, 'relId')];
+      if (own && own.type === 'diagramDrawing') dpath = own.target;
+      else if (!ext) { const all = Object.values(ctx.rels).filter((r) => r.type === 'diagramDrawing'); if (all.length === 1) dpath = all[0].target; }
       const dx = dpath && xmlCache.get(dpath);
       const tree = dx && desc(dx, 'spTree');
       if (!tree) return smartArtFromData(relIds, w, h, ctx) || { t: 'img', media: null, w, h, alt: 'Diagram' };
@@ -1480,6 +1677,18 @@
         const ppr = kid(ap, 'pPr');
         const jc = { l: 'left', ctr: 'center', r: 'right', just: 'both' }[at(ppr, 'algn')] || 'center';
         const p = D.para([], { jc, sp: { a: 0, b: 0, line: 0.9, rule: 'auto' } });
+        /* the paragraph's indents, spacing (a share of its text size) and bullet, as the drawing has them */
+        const lnPct = X.path(ppr, 'lnSpc', 'spcPct');
+        if (lnPct) p.pPr.sp.line = num(lnPct, 'val', 100000) / 100000;
+        if (at(ppr, 'marL') != null || at(ppr, 'indent') != null) p.pPr.ind = { l: emu(num(ppr, 'marL', 0)), fl: emu(num(ppr, 'indent', 0)) };
+        const r0 = kid(kid(ap, 'r'), 'rPr'), size = (r0 && at(r0, 'sz') ? num(r0, 'sz', 1800) / 100 : defSz || 18) * scale;
+        for (const [k, n] of [['b', 'spcBef'], ['a', 'spcAft']]) {
+          const pct = X.path(ppr, n, 'spcPct'), pts = X.path(ppr, n, 'spcPts');
+          if (pct) p.pPr.sp[k] = L.round(num(pct, 'val', 0) / 100000 * size, 2);
+          else if (pts) p.pPr.sp[k] = num(pts, 'val', 0) / 100 * scale;
+        }
+        const bu = kid(ppr, 'buChar');
+        let bullet = bu && at(bu, 'char') ? at(bu, 'char') : null;
         for (const r of kids(ap)) {
           if (r.localName !== 'r' && r.localName !== 'br') continue;
           if (r.localName === 'br') { p.runs.push(D.item('br', { type: 'line' })); continue; }
@@ -1498,6 +1707,13 @@
           if (o.sz == null && defSz) o.sz = defSz;
           if (scale !== 1 && o.sz) o.sz = Math.max(1, Math.round(o.sz * scale * 2) / 2);
           const t = kid(r, 't');
+          if (bullet && t && t.textContent) {
+            /* the bullet hangs at the first line's indent, the text right after it (at the left indent when the bullet
+               is narrower than the hang, as SmartArt's are) */
+            const bf = kid(ppr, 'buFont');
+            p.runs.push(D.text(bullet, Object.assign({}, o, bf && at(bf, 'typeface') && !/^\+/.test(at(bf, 'typeface')) ? { font: at(bf, 'typeface') } : {})));
+            bullet = null;
+          }
           if (t && t.textContent) p.runs.push(D.text(t.textContent, o));
         }
         out.push(p);
@@ -1531,6 +1747,12 @@
       return t ? vmlTypes.get(t) || null : null;
     }
     /** fill of a VML element ({t:'none'} when unfilled) */
+    /* VML's Word border types (w10:bordertop type) by their WordprocessingML names */
+    const W10_BORDER = { dot: 'dotted', dash: 'dashed', dashDotDot: 'dotDotDash', hairline: 'single', dashedSmall: 'dashSmallGap',
+      thinThickSmall: 'thinThickSmallGap', thickThinSmall: 'thickThinSmallGap', thickBetweenThinSmall: 'thinThickThinSmallGap',
+      thinThick: 'thinThickMediumGap', thickThin: 'thickThinMediumGap', thickBetweenThin: 'thinThickThinMediumGap',
+      thinThickLarge: 'thinThickLargeGap', thickThinLarge: 'thickThinLargeGap', thickBetweenThinLarge: 'thinThickThinLargeGap',
+      HTMLOutset: 'outset', HTMLInset: 'inset' };
     function vmlFill(s, def) {
       const ty = vmlType(s);
       const filled = vBool(at(s, 'filled'), ty ? vBool(at(ty, 'filled'), def) : def);
@@ -1580,14 +1802,32 @@
         if (ct || cb || cl || cr) it.crop = { t: frac(ct), b: frac(cb), l: frac(cl), r: frac(cr) };
         if (X.bool(at(im, 'grayscale'))) it.gray = true;
         if (X.bool(at(im, 'bilevel'))) it.bw = true;
-        if (at(im, 'blacklevel')) it.bright = frac(at(im, 'blacklevel'));
-        if (at(im, 'gain')) it.contrast = frac(at(im, 'gain')) - 1;
+        // VML's blacklevel is half DrawingML's brightness and its gain is the contrast slope (L.lumFilter)
+        if (at(im, 'blacklevel')) it.bright = L.round(frac(at(im, 'blacklevel')) * 2, 5);
+        const gain = at(im, 'gain') ? frac(at(im, 'gain')) : 1;
+        if (gain !== 1 && gain > 0) it.contrast = L.round(gain >= 1 ? 1 - 1 / gain : gain - 1, 5);
         if (at(s, 'alt')) it.alt = at(s, 'alt');
+        // borders set per side in Word 97-2003 (w10:bordertop… with o:bordertopcolor; widths in eighth-points);
+        // shown, and kept in the file as they were
+        const sides = {};
+        for (const side of ['top', 'left', 'bottom', 'right']) {
+          const b = kid(s, 'border' + side), type = b && at(b, 'type');
+          if (type && type !== 'none') sides[side] = { val: W10_BORDER[type] || type, sz: (parseFloat(at(b, 'width')) || 4) / 8, color: (vColor(at(s, 'border' + side + 'color')) || '#000000').replace('#', '') };
+        }
+        if (Object.keys(sides).length) it.sides = sides;
       } else {
         let geom = { rect: 'rect', roundrect: 'roundRect', oval: 'ellipse', line: 'line', arc: 'arc' }[s.localName] || 'rect';
         if (s.localName === 'shape') geom = { 1: 'rect', 2: 'roundRect', 3: 'ellipse', 4: 'diamond', 5: 'triangle', 6: 'rtTriangle', 9: 'hexagon', 10: 'octagon', 13: 'rightArrow', 32: 'straightConnector1', 33: 'bentConnector2', 34: 'bentConnector3', 35: 'bentConnector4', 37: 'curvedConnector2', 38: 'curvedConnector3', 20: 'line', 66: 'leftArrow', 67: 'downArrow', 68: 'upArrow', 183: 'sun', 184: 'moon', 96: 'smileyFace', 74: 'heart', 12: 'star5' }[spt] || 'rect';
         const isText = spt === '202' || !!tb;
         it = { t: 'shape', w: w || 72, h: h || 36, geom, fill: vmlFill(s, geom !== 'line'), line: vmlLine(s, true) };
+        /* a freeform: its own path (or its shape type's), when no preset stands for it */
+        const vpath = s.localName === 'shape' && geom === 'rect' && !isText && (!spt || spt === '0' || spt === '100' || !/^\d+$/.test(spt)) && (at(s, 'path') || (ty && at(ty, 'path')));
+        if (vpath) {
+          const cs = (at(s, 'coordsize') || (ty && at(ty, 'coordsize')) || '21600,21600').split(',').map((v) => parseFloat(v) || 21600);
+          const co = (at(s, 'coordorigin') || (ty && at(ty, 'coordorigin')) || '0,0').split(',').map((v) => parseFloat(v) || 0);
+          const path = vmlPath(vpath, cs, co);
+          if (path) { it.geom = 'custom'; it.path = path; }
+        }
         if (geom === 'line' || /Connector/.test(geom)) {
           it.fill = { t: 'none' };
           const adj = at(s, 'adj');
@@ -1596,6 +1836,7 @@
         }
         if (tb) {
           it.tb = textBoxBlocks(tb, ctx);
+          if (spt !== '202' && !/_t202$/.test(at(s, 'type') || '')) it.txBox = false;   // an AutoShape with text, not a text box
           const ins = at(tb, 'inset');
           if (ins) { const v = ins.split(',').map((x) => (x && x.trim() ? cssLen(x) : null)); it.ins = { l: v[0] != null ? v[0] : 7.2, t: v[1] != null ? v[1] : 3.6, r: v[2] != null ? v[2] : 7.2, b: v[3] != null ? v[3] : 3.6 }; }
           else it.ins = { l: 7.2, t: 3.6, r: 7.2, b: 3.6 };
@@ -1604,7 +1845,8 @@
           if (va) it.anchor = /middle/.test(va) ? 'ctr' : /bottom/.test(va) ? 'b' : undefined;
           if (/layout-flow:\s*vertical/.test(at(tb, 'style') || '')) it.vert = 'vert';
         }
-        const tp = desc(s, 'textpath');
+        /* WordArt is a v:shape's: Word draws a v:rect's textpath as nothing, and its text box as usual */
+        const tp = s.localName === 'shape' && desc(s, 'textpath');
         if (tp && at(tp, 'string')) { const ts = styleMap(at(tp, 'style')); it.wordart = { text: at(tp, 'string'), font: (ts['font-family'] || 'Arial').replace(/["']/g, ''), b: /bold/.test(ts['font-weight'] || '') || undefined, i: /italic/.test(ts['font-style'] || '') || undefined }; it.warp = it.warp || 'textPlain'; }
         const sh = kid(s, 'shadow');
         if (sh && vBool(at(sh, 'on'), false)) { const off = (at(sh, 'offset') || '2pt,2pt').split(','); it.shadow = { c: vColor(at(sh, 'color')) || '#808080', a: 0.6, dx: cssLen(off[0] || '2pt'), dy: cssLen(off[1] || '2pt'), blur: 0 }; }
@@ -1613,6 +1855,104 @@
       if (st.flip) { if (/x/.test(st.flip)) it.flipH = true; if (/y/.test(st.flip)) it.flipV = true; }
       if (st.visibility === 'hidden') it.hidden = true;
       return it;
+    }
+    /** a VML path (v:shape's path: m l c x e t r v nf ns qb qx qy, and the arcs at ar wa wr ae al) in its coordsize units
+        from its coordorigin, as a custom geometry; null for one that uses its shape type's formulas (@n) */
+    const VML_TWO = new Set(['nf', 'ns', 'ae', 'al', 'at', 'ar', 'wa', 'wr', 'qx', 'qy', 'qb']);
+    function vmlPath(str, cs, co) {
+      if (!str || /@/.test(str)) return null;
+      const src = String(str), cmds = [];
+      for (let i = 0; i < src.length;) {
+        const ch = src[i].toLowerCase();
+        if (!/[a-z]/.test(ch)) { i++; continue; }
+        const two = src.slice(i, i + 2).toLowerCase();
+        const op = VML_TWO.has(two) ? two : ch;
+        i += op.length;
+        let j = i;
+        while (j < src.length && !/[a-z]/i.test(src[j])) j++;
+        const raw = src.slice(i, j).trim();
+        cmds.push([op, raw ? raw.split(/\s*,\s*|\s+/).map((v) => (v === '' ? 0 : parseFloat(v) || 0)) : []]);
+        i = j;
+      }
+      const subs = [];
+      let cur = null, x = 0, y = 0, sx = 0, sy = 0, quad = 0;
+      const X0 = co[0], Y0 = co[1];
+      const sub = () => { if (!cur) { cur = { cmds: [], fill: true, stroke: true }; subs.push(cur); } return cur; };
+      const P = (px, py) => [px - X0, py - Y0];
+      const move = (px, py) => { cur = null; sub().cmds.push(['M', ...P(px, py)]); x = sx = px; y = sy = py; };
+      const line = (px, py) => { if (!cur) move(x, y); cur.cmds.push(['L', ...P(px, py)]); x = px; y = py; };
+      const curve = (a, b, c, d, e, f) => { if (!cur) move(x, y); cur.cmds.push(['C', ...P(a, b), ...P(c, d), ...P(e, f)]); x = e; y = f; };
+      /* an elliptical arc as cubic curves, from angle t0 through dt (radians, y down) */
+      const arc = (cx, cy, rx, ry, t0, dt, join) => {
+        const at0 = [cx + rx * Math.cos(t0), cy + ry * Math.sin(t0)];
+        if (join) line(...at0); else move(...at0);
+        const n = Math.max(1, Math.ceil(Math.abs(dt) / (Math.PI / 2) - 1e-9)), d = dt / n, k = (4 / 3) * Math.tan(d / 4);
+        for (let m = 0; m < n; m++) {
+          const a = t0 + d * m, b = a + d;
+          const p0 = [cx + rx * Math.cos(a), cy + ry * Math.sin(a)], p3 = [cx + rx * Math.cos(b), cy + ry * Math.sin(b)];
+          curve(p0[0] - k * rx * Math.sin(a), p0[1] + k * ry * Math.cos(a), p3[0] + k * rx * Math.sin(b), p3[1] - k * ry * Math.cos(b), p3[0], p3[1]);
+        }
+      };
+      for (const [op, v] of cmds) {
+        switch (op) {
+          case 'm': move(v[0] || 0, v[1] || 0); break;
+          case 't': move(x + (v[0] || 0), y + (v[1] || 0)); break;
+          case 'l': for (let k = 0; k + 1 < v.length; k += 2) line(v[k], v[k + 1]); break;
+          case 'r': for (let k = 0; k + 1 < v.length; k += 2) line(x + v[k], y + v[k + 1]); break;
+          case 'c': for (let k = 0; k + 5 < v.length; k += 6) curve(v[k], v[k + 1], v[k + 2], v[k + 3], v[k + 4], v[k + 5]); break;
+          case 'v': for (let k = 0; k + 5 < v.length; k += 6) { const bx = x, by = y; curve(bx + v[k], by + v[k + 1], bx + v[k + 2], by + v[k + 3], bx + v[k + 4], by + v[k + 5]); } break;
+          case 'x': if (cur) { cur.cmds.push(['Z']); x = sx; y = sy; } break;
+          case 'e': cur = null; break;
+          case 'nf': sub().fill = false; break;
+          case 'ns': sub().stroke = false; break;
+          case 'qb': {
+            /* a quadratic B-spline: on-curve points halfway between its control points, the last one on the curve */
+            const pts = []; for (let k = 0; k + 1 < v.length; k += 2) pts.push([v[k], v[k + 1]]);
+            for (let k = 0; k + 1 < pts.length; k++) {
+              const end = k + 2 === pts.length ? pts[k + 1] : [(pts[k][0] + pts[k + 1][0]) / 2, (pts[k][1] + pts[k + 1][1]) / 2];
+              const c0 = pts[k];
+              curve(x + (2 / 3) * (c0[0] - x), y + (2 / 3) * (c0[1] - y), end[0] + (2 / 3) * (c0[0] - end[0]), end[1] + (2 / 3) * (c0[1] - end[1]), end[0], end[1]);
+            }
+            break;
+          }
+          case 'qx': case 'qy': {
+            /* elliptical quadrants, starting along x (qx) or y (qy) and alternating */
+            quad = op === 'qx' ? 0 : 1;
+            for (let k = 0; k + 1 < v.length; k += 2, quad ^= 1) {
+              const ex = v[k], ey = v[k + 1], K = 0.5522847498;
+              if (quad === 0) curve(x + K * (ex - x), y, ex, ey - K * (ey - y), ex, ey);
+              else curve(x, y + K * (ey - y), ex - K * (ex - x), ey, ex, ey);
+            }
+            break;
+          }
+          case 'at': case 'ar': case 'wa': case 'wr': {
+            for (let k = 0; k + 7 < v.length; k += 8) {
+              const [l, t, r, b, x1, y1, x2, y2] = v.slice(k, k + 8), cx = (l + r) / 2, cy = (t + b) / 2, rx = Math.abs(r - l) / 2 || 1e-9, ry = Math.abs(b - t) / 2 || 1e-9;
+              const a1 = Math.atan2((y1 - cy) / ry, (x1 - cx) / rx), a2 = Math.atan2((y2 - cy) / ry, (x2 - cx) / rx);
+              let dt = a2 - a1;
+              if (op[0] === 'w') { while (dt <= 0) dt += 2 * Math.PI; } else { while (dt >= 0) dt -= 2 * Math.PI; }
+              arc(cx, cy, rx, ry, a1, dt, op === 'ar' || op === 'wr');
+            }
+            break;
+          }
+          case 'ae': case 'al': {
+            for (let k = 0; k + 5 < v.length; k += 6) {
+              const [cx, cy, rx, ry, a, sw] = v.slice(k, k + 6), rad = Math.PI / 180 / 65536;
+              arc(cx, cy, rx, ry, -a * rad, -sw * rad, op === 'al');
+            }
+            break;
+          }
+          default: return null;
+        }
+      }
+      const paths = [];
+      for (const q of subs) {
+        if (!q.cmds.length) continue;
+        const last = paths[paths.length - 1];
+        if (last && last.fill === (q.fill ? 'norm' : 'none') && last.stroke === q.stroke) last.cmds.push(...q.cmds);
+        else paths.push({ w: Math.max(cs[0], 0.01), h: Math.max(cs[1], 0.01), cmds: q.cmds.slice(), fill: q.fill ? 'norm' : 'none', stroke: q.stroke });
+      }
+      return paths.length ? { paths } : null;
     }
     /** a VML group flattened into a Quire group: children mapped from the group's coordinate space into points */
     function vmlGroup(g, ctx, w, h) {
@@ -1705,6 +2045,18 @@
         if (y2 < y1) it.flipV = true;
         if (st.position === 'absolute' && !st['margin-left'] && !st.left) st['margin-left'] = Math.min(x1, x2) + 'pt';
         if (st.position === 'absolute' && !st['margin-top'] && !st.top) st['margin-top'] = Math.min(y1, y2) + 'pt';
+      } else if (s.localName === 'polyline') {
+        /* its points are where it stands: the box around them, the path inside it */
+        const raw = (at(s, 'points') || '').split(/\s*,\s*|\s+/).filter(Boolean).map(cssLen), pts = [];
+        for (let i = 0; i + 1 < raw.length; i += 2) pts.push([raw[i], raw[i + 1]]);
+        if (!pts.length) return null;
+        const x0 = Math.min(...pts.map((q) => q[0])), y0 = Math.min(...pts.map((q) => q[1]));
+        const pw = Math.max(...pts.map((q) => q[0])) - x0 || 0.5, ph = Math.max(...pts.map((q) => q[1])) - y0 || 0.5;
+        it = vmlShape(s, ctx, pw, ph);
+        it.geom = 'custom';
+        it.path = { paths: [{ w: pw, h: ph, cmds: pts.map((q, i) => [i ? 'L' : 'M', L.round(q[0] - x0, 3), L.round(q[1] - y0, 3)]), fill: 'norm', stroke: true }] };
+        if (st.position === 'absolute' && !st['margin-left'] && !st.left) st['margin-left'] = x0 + 'pt';
+        if (st.position === 'absolute' && !st['margin-top'] && !st.top) st['margin-top'] = y0 + 'pt';
       } else it = vmlShape(s, ctx, w, h);
       if (!it) return null;
       if (it.t === 'img') { const ole = kid(pict, 'OLEObject'); if (ole) it.ole = { progId: at(ole, 'ProgID') }; }
@@ -1764,7 +2116,15 @@
       for (const n of kids(x, tag)) {
         const ty = at(n, 'type');
         const id = at(n, 'id');
-        if (ty === 'separator' || ty === 'continuationSeparator' || ty === 'continuationNotice') continue;
+        if (ty === 'continuationNotice') continue;
+        /* the line above the notes, and the one above a note continued from the page before: their paragraphs set
+           how much room they take (saved from doc.keep.notes) */
+        if (ty === 'separator' || ty === 'continuationSeparator') {
+          const story = { kind, id, blocks: [] };
+          story.blocks = parseBlocks(n, Object.assign(storyCtx(rel.target, nr, story), { noteId: id }));
+          ((doc.noteSep = doc.noteSep || {})[kind] = doc.noteSep[kind] || {})[ty] = story;
+          continue;
+        }
         const story = { kind, id, blocks: [] };
         const ctx = storyCtx(rel.target, nr, story);
         ctx.noteId = id;
@@ -1773,6 +2133,12 @@
         finishStory(story, ctx);
         (kind === 'fn' ? doc.fn : doc.en)[id] = story;
       }
+    }
+    /* the font table: what stands in for a font this computer doesn't have (L.fontHints, common/core.js) */
+    const ftRel = relOfType('fontTable'), ft = ftRel && await xml(ftRel.target);
+    if (ft) for (const f of kids(ft, 'font')) {
+      const name = at(f, 'name'), alt = kid(f, 'altName'), fam = kid(f, 'family'), pitch = kid(f, 'pitch');
+      if (name && !L.fontHints.has(L.fontKey(name))) L.fontHints.set(L.fontKey(name), { alt: alt ? at(alt, 'val') : null, family: fam ? at(fam, 'val') : null, pitch: pitch ? at(pitch, 'val') : null });
     }
     await notesPart('footnotes', 'fn', 'footnote');
     await notesPart('endnotes', 'en', 'endnote');
@@ -1808,6 +2174,12 @@
         doc.keep.commentExtension = { part: exRel.target, namespace: exRoot.namespaceURI, values: L.preserve.commentMetadata(doc) };
       }
     }
+    // A file from Word 2013's preview binds its w15 prefix to the draft namespace; Word refuses it when comment extensions
+    // added on save use the released one, so they use the draft too (tools/ooxml/package.py, w15-namespaces)
+    {
+      const root = docX.documentElement || docX;
+      if (Array.from(root.attributes || []).some(a => a.value === 'http://schemas.microsoft.com/office/word/2010/11/wordml')) doc.keep.w15 = 'http://schemas.microsoft.com/office/word/2010/11/wordml';
+    }
 
     /* ---- body ---- */
     await preload(docRels);
@@ -1818,15 +2190,20 @@
     mctx.hfMap = hfMap;
     if (body) {
       doc.main.blocks = parseBlocks(body, mctx);
-      const fs = kid(body, 'sectPr');
+      /* a damaged body with several final sections: Word and LibreOffice use the last one (tdf108849) */
+      const fs = kids(body, 'sectPr').at(-1);
       doc.sect = fs ? parseSect(fs, mctx) : D.defaultSect();
     }
     /* sections inside paragraphs need the header map too (parsed during parseBlocks) */
     if (!doc.main.blocks.length || doc.main.blocks[doc.main.blocks.length - 1].t !== 'p') doc.main.blocks.push(D.para());
-    if (mctx.pendingBm.length) doc.main.blocks[doc.main.blocks.length - 1].runs.push(...mctx.pendingBm);
     finishStory(doc.main, mctx);
 
     function finishStory(story, ctx) {
+      /* range boundaries after the last paragraph (a header's empty bookmarks) belong to it */
+      if (ctx.pendingBm?.length && story.blocks) {
+        if (story.blocks.at(-1)?.t !== 'p') story.blocks.push(D.para());
+        story.blocks.at(-1).runs.push(...ctx.pendingBm); ctx.pendingBm = [];
+      }
       /* drop hyperlink field markers (links live on the runs) and repair unmatched field markers */
       const seen = new Map();
       D.walk(story, (b) => { if (b.t === 'p') for (const it of b.runs) if (it.fid) { const s = seen.get(it.fid) || {}; s[it.t] = true; seen.set(it.fid, s); } });
@@ -1859,6 +2236,7 @@
     D.stylesChanged();
     doc._idxDirty = true;
     L.preserve.finishObjects(doc);
+    doc.keep.inUse = L.preserve.inUse(doc);
     return { doc, warnings };
   };
 })();

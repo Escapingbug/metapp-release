@@ -20,10 +20,12 @@
   };
   const MAXR = M.MAXR, MAXC = M.MAXC;
 
+  /* a new workbook as the Office of the UI's language makes it (common/locales.js): its font and paper */
+  const LOCALE = (L.locale && L.locale.get().sheet) || {};
   const DEFAULT_OPTS = {
     statusBar: true, formulaBar: true, taskOpen: true, paneFollows: true, moveAfterEnter: true, enterDir: 'down', autoComplete: true, dragDrop: true,
     toolbars: { standard: true, formatting: true, drawing: false, chart: 'auto', auditing: false, reviewing: false, picture: 'auto', borders: false, list: 'auto' },
-    userName: 'Ledger User', recent: [], defaultFont: 'Arial', defaultSize: 10, sheetsInNew: 3, r1c1: false, calcMode: 'auto', iterate: false, iterateCount: 100, iterateDelta: 0.001, autoCalcFn: 'SUM',
+    userName: 'Ledger User', recent: [], defaultFont: LOCALE.font || 'Arial', defaultSize: LOCALE.sz || 10, sheetsInNew: 3, r1c1: false, calcMode: 'auto', iterate: false, iterateCount: 100, iterateDelta: 0.001, autoCalcFn: 'SUM',
   };
   const A = (L.app = Object.assign(L.app || {}, { opts: L.clone(DEFAULT_OPTS), books: [], cur: -1, lastFill: '#FFFF00', lastFontColor: '#FF0000', lastBorder: 'bottom' }));
   const book = () => A.books[A.cur];
@@ -31,8 +33,10 @@
   const sh = () => G().sheet();
 
   /* ------------------------------------------------------------ options */
-  A.loadOpts = () => { A.opts = L.deepMerge(L.clone(DEFAULT_OPTS), L.store.get('opts', {}) || {}); };
-  A.saveOpts = () => { L.store.set('opts', A.opts); };
+  /* the options that follow the UI's language, with their English values (common/locales.js) */
+  const EN_OPTS = { defaultFont: 'Arial', defaultSize: 10 };
+  A.loadOpts = () => { A.opts = L.deepMerge(L.clone(DEFAULT_OPTS), L.locale.savedOpts(L.store.get('opts', {}), EN_OPTS)); };
+  A.saveOpts = () => { L.store.set('opts', L.locale.optsToSave(A.opts, DEFAULT_OPTS, EN_OPTS)); };
   A.applyOpts = () => {
     L.$('#statusbar').hidden = A.opts.statusBar === false;
     L.$('#fbar').hidden = A.opts.formulaBar === false;
@@ -53,7 +57,10 @@
 
   /* ------------------------------------------------------------ workbooks */
   A.blankWorkbook = function () {
-    const w = new M.Workbook({ font: { name: A.opts.defaultFont || 'Arial', sz: A.opts.defaultSize || 10 } });
+    const font = { name: A.opts.defaultFont || 'Arial', sz: A.opts.defaultSize || 10 };
+    if (LOCALE.charset && font.name === LOCALE.font) Object.assign(font, { family: LOCALE.family, charset: LOCALE.charset });
+    const w = new M.Workbook({ font });
+    if (LOCALE.paper) w.paper = LOCALE.paper;   // its sheets' paper (Sheet's print.paper)
     for (let i = 0; i < (A.opts.sheetsInNew || 3); i++) w.addSheet('Sheet' + (i + 1));
     w.props.creator = A.opts.userName || '';
     w.props.created = new Date().toISOString();
@@ -61,6 +68,8 @@
   };
   let untitled = 0;
   A.newWorkbook = function () {
+    /* the desktop app: one workbook per window, a new one in a window of its own */
+    if (window.VO && VO.oneDocument && A.books.length && !pristine()) return VO.go(VO.url('ledger', { new: true })).catch((e) => A.error(e));
     untitled++;
     A.addBook(A.blankWorkbook(), 'Book' + untitled, { type: 'xlsx', untitled: true });
   };
@@ -73,7 +82,10 @@
     /* replace a pristine untitled workbook (like Excel does with Book1) */
     const cur = book();
     if (cur && cur.untitled && !cur.dirty && !o.untitled && A.books.length === 1) { A.books[A.cur] = b; }
-    else { A.books.push(b); A.cur = A.books.length - 1; }
+    else {
+      if (cur && window.VO && VO.oneDocument) console.error('one workbook per window (VO.oneDocument): A.books.length =', A.books.length + 1);
+      A.books.push(b); A.cur = A.books.length - 1;
+    }
     A.cur = A.books.indexOf(b);
     showBook();
     return b;
@@ -92,16 +104,24 @@
     updateStatus();
   }
   A.switchBook = (i) => { if (i === A.cur || !A.books[i]) return; A.cur = i; showBook(); };
+  /** is the workbook an untouched new one, which an opened file may replace (as Excel does with Book1)? */
+  const pristine = () => { const b = book(); return !!b && b.untitled && !b.dirty && A.books.length === 1; };
+  /** ask to save the current workbook's changes; false when the user cancels */
+  async function confirmClose() {
+    const b = book();
+    if (!b || !b.dirty) return true;
+    const r = await ui.msg(L.t("Do you want to save the changes you made to '{0}'?", b.name), { icon: 'warn', buttons: ['&Yes', '&No', 'Cancel'] });
+    if (r === 2 || r == null) return false;
+    if (r === 0) { const ok = await A.save(); if (!ok) return false; }
+    if (r === 1 && window.VO) VO.discard(b);   // its unsaved version goes too
+    return true;
+  }
   /** close the current workbook (asking to save); false when the user cancels */
   A.closeWorkbook = async function () {
     const b = book();
     if (!b) return true;
-    if (b.dirty) {
-      const r = await ui.msg(`Do you want to save the changes you made to '${b.name}'?`, { icon: 'warn', buttons: ['&Yes', '&No', 'Cancel'] });
-      if (r === 2 || r == null) return false;
-      if (r === 0) { const ok = await A.save(); if (!ok) return false; }
-      if (r === 1 && window.VO) VO.discard(b);   // its unsaved version goes too
-    }
+    if (!(await confirmClose())) return false;
+    if (window.VO && VO.oneDocument) { VO.exit(); return true; }   // its window closes
     A.books.splice(A.cur, 1);
     if (!A.books.length) { A.newWorkbook(); return true; }
     A.cur = Math.min(A.cur, A.books.length - 1);
@@ -110,27 +130,31 @@
   };
   function updateTitle() {
     const b = book();
-    document.title = (b ? b.name + ' - ' : '') + 'Ledger 2003';
+    document.title = (b ? L.file.titled(b.name) + ' - ' : '') + 'Ledger';
   }
 
   /* ------------------------------------------------------------ open */
   A.openDialog = async function (accept) {
-    const files = await L.pickFiles(accept || '.xlsx,.xlsm,.xltx,.xltm,.csv,.txt,.tsv,.prn,.xml', true);
+    if (window.VO && VO.oneDocument) return VO.openDialog();
+    const files = await L.pickFiles(accept || '.xlsx,.xlsm,.xltx,.xltm,.xls,.xlt,.csv,.txt,.tsv,.prn,.xml', true);
     if (files.length) A.openFiles(files);
   };
+  /** the type Ledger saves a file of these kinds as, where it is (A.openFile; a recovered draft, VO.attach's open) */
+  const FILE_TYPES = { csv: 'csv', txt: 'txt', tsv: 'txt', prn: 'txt', xml: 'xmlss', htm: 'html', html: 'html' };
   A.openFiles = async function (files) {
     for (const f of files) {
       try { await A.openFile(f); } catch (e) { A.error(e); }
     }
   };
   A.openFile = async function (file, password, opts) {
+    if (password == null && window.VO && await VO.elsewhere(file)) return;   // the desktop app: a window of its own
     opts = opts || {};
     const name = file.name || 'Book.xlsx';
     const ext = (name.split('.').pop() || '').toLowerCase();
-    ui.busy(true, 'Opening ' + name + '...');
+    ui.busy(true, L.t('Opening {0}...', name));
     try {
       const bytes = new Uint8Array(await L.readAsArrayBuffer(file));
-      let w, type = 'xlsx';
+      let w, type = 'xlsx', converted = null;
       if ((opts.wizard || /^(csv|txt|tsv|prn)$/.test(ext)) && !(bytes[0] === 0x50 && bytes[1] === 0x4b) && !(bytes[0] === 0xd0 && bytes[1] === 0xcf)) {
         ui.busy(false);
         const res = await L.csv.importDialog(bytes, name, { wizard: opts.wizard });
@@ -142,8 +166,15 @@
         w = await L.xmlss.read(bytes);
         type = 'xmlss';
       } else {
-        try { w = await L.xlsxRead.read(bytes, { password }); }
-        catch (e) {
+        try {
+          try { w = await L.xlsxRead.read(bytes, { password }); }
+          catch (e) {
+            /* an Excel 97-2003 workbook: read as the .xlsx Excel would write for it (common/legacy/import.js) */
+            if (e.code !== 'xls') throw e;
+            converted = await L.legacyImport.convert(bytes, name, 'xls', { password });
+            w = await L.xlsxRead.read(converted.pkg);
+          }
+        } catch (e) {
           if (e.code === 'badpassword') {
             /* as Excel: say so and cancel the open; File ▸ Open again to retry */
             ui.busy(false);
@@ -152,14 +183,13 @@
           }
           if (e.code === 'password') {
             ui.busy(false);
-            const pw = ui.password ? await ui.password(name) : await ui.prompt(`'${name}' is protected.\n\nPassword:`, '', 'Password');
+            const pw = ui.password ? await ui.password(name) : await ui.prompt(L.t("'{0}' is protected.\n\nPassword:", name), '', 'Password');
             if (pw == null) return;
             return A.openFile(file, pw, opts);
           }
-          if (e.code === 'xls') { ui.busy(false); if (L.xls && L.xls.read) { w = await L.xls.read(bytes); type = 'xls'; } else throw Object.assign(new Error(`'${name}' is a binary Excel 97–2003 workbook (.xls). Ledger opens .xlsx, .xlsm, .csv and XML Spreadsheet 2003 files. Open it in Excel or LibreOffice and save it as .xlsx first.`), { code: 'xls' }); }
-          else throw e;
+          throw e;
         }
-        type = w.ooxmlFormat || (w.macroEnabled ? 'xlsm' : 'xlsx');
+        type = converted ? 'xls' : w.ooxmlFormat || (w.macroEnabled ? 'xlsm' : 'xlsx');   // a converted workbook's Save asks for an .xlsx name
         if (w.repaired) ui.toast('This file was damaged; Ledger repaired what it could.');
       }
       A.prepare(w);
@@ -167,6 +197,8 @@
       if (password) b.password = password;
       if (window.VO && file.name) VO.opened(file, b);
       updateTitle();
+      const note = converted && L.legacyImport.notice(converted, name);
+      if (note) { ui.busy(false); await ui.msg(note, { icon: 'warn' }); }
     } finally { ui.busy(false); }
   };
   /** after loading: dependency graph, values that were never calculated, row heights */
@@ -197,7 +229,7 @@
   A.openHTML = function (html, name) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const tables = Array.from(doc.querySelectorAll('table')).filter((t) => !t.parentElement.closest('table'));
-    if (!tables.length) { ui.msg(`'${name}' contains no tables to open.`, { icon: 'warn' }); return; }
+    if (!tables.length) { ui.msg(L.t("'{0}' contains no tables to open.", name), { icon: 'warn' }); return; }
     const styles = Array.from(doc.querySelectorAll('style')).map((x) => x.outerHTML).join('');
     const w = A.blankWorkbook();
     w.sheets.splice(1);
@@ -228,19 +260,29 @@
   };
 
   /* ------------------------------------------------------------ save */
+  /* what Ledger saves, for the desktop app's Save dialog (L.file): the workbook types are saves, the rest exports
+     (a CSV or text file Ledger opened is saved where it is) */
+  L.file.types = [{ id: 'xlsx', label: L.N('Excel Workbook (*.xlsx)'), ext: ['xlsx'] }, { id: 'xlsm', label: L.N('Excel Macro-Enabled Workbook (*.xlsm)'), ext: ['xlsm'] },
+    { id: 'xltx', label: L.N('Template (*.xltx)'), ext: ['xltx'] }, { id: 'xltm', label: L.N('Macro-Enabled Template (*.xltm)'), ext: ['xltm'] },
+    { id: 'xmlss', label: L.N('XML Spreadsheet 2003 (*.xml)'), ext: ['xml'] }, { id: 'csv', label: L.N('CSV (Comma delimited) (*.csv)'), ext: ['csv'] },
+    { id: 'txt', label: L.N('Text (Tab delimited) (*.txt)'), ext: ['txt'] }, { id: 'html', label: L.N('Web Page (*.htm)'), ext: ['htm', 'html'] }, { id: 'pdf', label: L.N('PDF (*.pdf)'), ext: ['pdf'] }];
+  /** Save: the workbook's own file (the desktop app: in place, when it has one it may change), else Save As */
   A.save = async function () {
     const b = book();
     if (!b) return false;
-    if (b.untitled || b.type === 'xls') return L.dlg.saveAs();
-    return A.saveAs(b.type, b.name);
+    if (b.untitled || b.type === 'xls' || (L.file.native() && !L.file.inPlace())) return L.dlg.saveAs();
+    return A.saveAs(b.type, b.name, L.file.native() ? 'save' : undefined);
   };
-  /** type: xlsx | xlsm | xltx | csv | txt | html | xmlss | pdf */
-  A.saveAs = async function (type, name) {
+  /** type: xlsx | xlsm | xltx | csv | txt | html | xmlss | pdf. A download (web), or in the desktop app (`how`) the
+   *  workbook's own file ('save') or what the Save dialog picked ('chosen'); without `how` there, an export that asks
+   *  where. Whether it was written */
+  A.saveAs = async function (type, name, how) {
     const b = book();
     if (L.editor.active && !L.editor.commit()) return false;
     const w = b.wb;
+    const before = window.VO ? VO.changeCount(b) : 0;
     name = name || b.name.replace(/\.[^.]+$/, '') + '.' + ({ xmlss: 'xml', html: 'htm', txt: 'txt' }[type] || type);
-    ui.busy(true, 'Saving ' + name + '...');
+    ui.busy(true, L.t('Saving {0}...', name));
     try {
       let blob;
       if (type === 'csv' || type === 'txt') {
@@ -252,18 +294,30 @@
         blob = L.csv.write(w, sh(), type === 'csv' ? ',' : '\t');
       } else if (type === 'html') blob = L.csv.writeHTML(w);
       else if (type === 'xmlss') blob = L.xmlss.write(w);
-      else if (type === 'pdf') { ui.busy(false); await L.print.exportPDF(); return true; }
+      else if (type === 'pdf') {
+        ui.busy(false);
+        const ok = await L.print.exportPDF();
+        if (!ok && how === 'chosen') L.file.cancel();
+        return !!ok;
+      }
       else {
         blob = await L.xlsxWrite.write(w, { type, password: b.password });
       }
       ui.busy(false);
       const losses = L.opc.formats[type] ? await ui.compatibility(w, blob.dropped) : [];
-      if (losses === null) return false;
-      const res = await L.saveFile(name, blob);
-      if (res === 'saved') {
+      if (losses === null) { if (how === 'chosen') L.file.cancel(); return false; }
+      const written = how ? await L.file.write(blob, how, { type, name }) : { result: await L.saveFile(name, blob) };
+      if (written.name) name = written.name;   // as the Save dialog left it
+      if (written.result === 'saved') {
         L.opc.acknowledge(w, losses);
-        if (type !== 'csv' && type !== 'txt' && type !== 'html') { b.name = name; b.type = type; b.untitled = false; b.dirty = false; w.fileName = name; }
-        else if (b.untitled) b.dirty = false;
+        /* the workbook's own file now: on the web any save of a workbook type; the desktop app's Save, or a Save As it bound */
+        const own = !L.file.native() || how === 'save' || written.bound;
+        /* changes made while it was written stay unsaved */
+        const changed = !!window.VO && VO.changeCount(b) !== before;
+        if (own && type !== 'csv' && type !== 'txt' && type !== 'html') { b.name = name; b.type = type; b.untitled = false; b.dirty = changed; w.fileName = name; }
+        /* the desktop app's Save of the text or web page file it opened: saved, but for the sheets a text file can't hold */
+        else if (how === 'save') b.dirty = changed || (type !== 'html' && w.sheets.length > 1);
+        else if (b.untitled && !L.file.native()) b.dirty = false;
         if (window.VO && type !== 'html') VO.saved(name, blob, b);
         updateTitle();
         A.status('');
@@ -275,6 +329,7 @@
   };
 
   /* ------------------------------------------------------------ undo */
+  A.historyMenu = (r, kind) => { const u = wb().undo; ui.historyMenu(r, kind, L.editor.active ? [] : (kind === 'undo' ? u.stack : u.redoStack).map((t) => t.label).reverse()); };
   A.undo = function () {
     if (L.editor.active) { L.editor.cancel(); return; }
     const w = wb();
@@ -321,7 +376,7 @@
     tabs.textContent = '';
     w.sheets.forEach((s, i) => {
       if (s.state !== 'visible') return;
-      const t = h('div', { class: 'stab' + (i === w.active ? ' on' : '') + (selSet.has(i) && i !== w.active ? ' sel' : '') + (s.tabColor ? ' colored' : ''), role: 'tab', 'aria-selected': i === w.active ? 'true' : 'false', draggable: 'false' }, h('span', { text: s.name }));
+      const t = h('div', { class: 'stab' + (i === w.active ? ' on' : '') + (selSet.has(i) && i !== w.active ? ' sel' : '') + (s.tabColor ? ' colored' : ''), role: 'tab', 'aria-selected': i === w.active ? 'true' : 'false', draggable: 'false' }, h('span', { translate: 'no', text: s.name }));
       t._i = i;
       if (s.tabColor) t.style.setProperty('--tabc', M.colorHex(w, s.tabColor, '#ECE9D8'));
       t.addEventListener('pointerdown', (e) => {
@@ -432,7 +487,7 @@
     const nav = L.$('#tabnav');
     const arrow = (d) => `<svg width="9" height="9" viewBox="0 0 9 9">${{ first: '<path d="M1.5 1v7" stroke="#000"/><path d="M7 1.5L3 4.5 7 7.5z" fill="#000"/>', prev: '<path d="M6.5 1.5L2.5 4.5 6.5 7.5z" fill="#000"/>', next: '<path d="M2.5 1.5L6.5 4.5 2.5 7.5z" fill="#000"/>', last: '<path d="M7.5 1v7" stroke="#000"/><path d="M2 1.5L6 4.5 2 7.5z" fill="#000"/>' }[d]}</svg>`;
     const tabs = L.$('#tabs');
-    const b = (d, tip, fn) => { const x = h('button', { type: 'button', tabindex: '-1', 'aria-label': tip, 'data-tip': tip, html: arrow(d) }); x.addEventListener('click', fn); x.addEventListener('contextmenu', (e) => { e.preventDefault(); ui.openMenu(wb().sheets.map((s, k) => (s.state === 'visible' ? { label: s.name.replace(/&/g, '&&'), checked: () => k === wb().active, radio: true, run: () => A.activateSheet(k) } : null)).filter(Boolean), { x: e.clientX, y: e.clientY }); }); nav.appendChild(x); };
+    const b = (d, tip, fn) => { const x = h('button', { type: 'button', tabindex: '-1', 'aria-label': tip, 'data-tip': tip, html: arrow(d) }); x.addEventListener('click', fn); x.addEventListener('contextmenu', (e) => { e.preventDefault(); ui.openMenu(wb().sheets.map((s, k) => (s.state === 'visible' ? { label: s.name.replace(/&/g, '&&'), raw: true, checked: () => k === wb().active, radio: true, run: () => A.activateSheet(k) } : null)).filter(Boolean), { x: e.clientX, y: e.clientY }); }); nav.appendChild(x); };
     b('first', 'First sheet', () => { tabs.scrollLeft = 0; });
     b('prev', 'Previous sheet', () => { tabs.scrollLeft -= 60; });
     b('next', 'Next sheet', () => { tabs.scrollLeft += 60; });
@@ -483,7 +538,7 @@
   function buildMenus() {
     const recent = () => (window.VO ? VO.recentMenuItems(4) : []);
     const menus = [
-      { label: '&File', items: () => ['newBook', 'open', 'close', '-', 'save', 'saveAs', 'saveWeb', '-', 'pageSetup', { label: 'Prin&t Area', sub: ['setPrintArea', 'clearPrintArea'] }, 'printPreview', 'print', '-', { label: 'Sen&d To', sub: ['exportPDF', 'exportCSV'] }, 'properties', ...((recentList) => (recentList.length ? ['-', ...recentList] : []))(recent()), '-', 'exitApp'] },
+      { label: '&File', items: () => ['newBook', 'open', 'close', '-', 'save', 'saveAs', 'saveWeb', '-', 'pageSetup', { label: 'Prin&t Area', sub: ['setPrintArea', 'clearPrintArea'] }, 'printPreview', 'print', 'exportPDF', 'exportCSV', '-', 'properties', ...(L.file.versions() ? ['versions'] : []), ...((recentList) => (recentList.length ? ['-', ...recentList] : []))(recent()), '-', 'exitApp'] },
       {
         label: '&Edit', items: () => ['undo', 'redo', '-', 'cut', 'copy', 'officeClipboard', 'paste', 'pasteSpecial', 'pasteHyperlink', '-',
           { label: 'F&ill', sub: ['fillDown', 'fillRight', 'fillUp', 'fillLeft', 'fillAcross', 'fillSeries', 'fillJustify'] },
@@ -497,7 +552,7 @@
       {
         label: '&Insert', items: () => ['insertCells', 'insertRows', 'insertCols', 'insertSheet', 'insertChart', 'insertSymbol', 'insertPageBreak', '-', 'insertFunction',
           { label: '&Name', sub: ['nameDefine', 'pasteName', 'nameCreate', 'nameApply'] }, 'insertComment', '-',
-          { label: '&Picture', icon: 'picture', sub: ['insertClipArt', 'insertPicture', '-', 'insertShape', 'insertTextBox'] }, 'hyperlink'],
+          { label: '&Picture', icon: 'picture', sub: ['insertClipArt', 'insertPicture', '-', { label: '&AutoShapes', icon: 'autoshapes', run: () => L.drawing.autoShapesMenu() }, 'insertTextBox'] }, 'hyperlink'],
       },
       {
         label: 'F&ormat', items: () => ['formatCells', { label: '&Row', sub: ['rowHeight', 'rowAutofit', 'rowHide', 'rowUnhide'] }, { label: '&Column', sub: ['colWidth', 'colAutofit', 'colHide', 'colUnhide', 'colStandard'] },
@@ -513,8 +568,8 @@
           { label: '&Group and Outline', sub: ['hideDetail', 'showDetail', '-', 'groupRows', 'ungroupRows', 'autoOutline', 'clearOutline', '-', 'outlineSettings'] }, '-', 'pivotTable',
           { label: 'Import External &Data', sub: ['importText'] }, '-', { label: '&List', sub: ['createList', 'totalRow', 'convertToRange'] }, '-', 'refreshData'],
       },
-      { label: '&Window', items: () => ['newWindow', 'arrangeWindows', '-', 'splitWindow', 'freezePanes', '-', ...A.books.map((b, i) => ({ label: `&${i + 1} ${b.name.replace(/&/g, '&&')}`, radio: true, checked: () => i === A.cur, run: () => A.switchBook(i) }))] },
-      { label: '&Help', items: ['help', 'showAssistant', '-', 'keyboardHelp', 'functionsHelp', '-', 'about'] },
+      { label: '&Window', items: () => ['newWindow', 'arrangeWindows', '-', 'splitWindow', 'freezePanes', '-', ...(window.VO && VO.oneDocument ? VO.windowItems() : A.books.map((b, i) => ({ label: `&${i + 1} ${b.name.replace(/&/g, '&&')}`, raw: true, checked: () => i === A.cur, run: () => A.switchBook(i) })))] },
+      { label: '&Help|menu bar', items: ['help', 'showAssistant', '-', 'gettingStarted', 'keyboardHelp', 'functionsHelp', '-', 'about'] },
     ];
     const row = L.$('#menurow');
     A.menuBar = ui.menuBar(row, menus);
@@ -525,9 +580,9 @@
   const TB = {};
   /* the toolbars' boxes and buttons with menus, also used by the ribbon (js/ribbon.js): each call makes a new one */
   A.parts = {
-    font: (o) => ui.combo(Object.assign({ id: 'fontname', width: 128, tip: 'Font', value: () => { const st = curStyle(); return LY.fontName(wb(), st.font || {}); }, options: () => L.fontSections({ major: wb().theme?.major, minor: wb().theme?.minor }), preview: (v) => `font-family:${LY.fontStack(v)}`, note: L.fontNote, listCls: 'fonts', onChange: (v) => { if (G().guardProtect('formatCells')) return; L.addRecentFont(v); O.format(sh(), G().ranges(), { font: { name: v, scheme: undefined } }, 'Font'); G().paint(); } }, o)),
-    size: (o) => ui.combo(Object.assign({ id: 'fontsize', width: 42, tip: 'Font Size', value: () => String((curStyle().font || {}).sz || 10), options: () => L.SIZE_LIST, onChange: (v) => { const n = parseFloat(v); if (!(n >= 1 && n <= 409)) { ui.msg('The number must be between 1 and 409.', { icon: 'warn' }); return; } if (G().guardProtect('formatCells')) return; O.format(sh(), G().ranges(), { font: { sz: n } }, 'Font Size'); O.tx(wb(), 'AutoFit', () => { for (const r of A.selRows()) O.autoRow(sh(), r); }); G().paint(); } }, o)),
-    zoom: (o) => ui.combo(Object.assign({ id: 'zoombox', width: 52, tip: 'Zoom', value: () => (sh().view.zoom || 100) + '%', options: () => ['200%', '100%', '75%', '50%', '25%', 'Selection'], onChange: (v) => { if (/^sel/i.test(v)) { A.zoomToSelection(); return; } const n = parseInt(v, 10); if (n >= 10 && n <= 400) G().setZoom(n); else ui.msg('Enter a number between 10 and 400.', { icon: 'warn' }); } }, o)),
+    font: (o) => ui.combo(Object.assign({ id: 'fontname', width: 136, tip: 'Font', value: () => { const st = curStyle(); return LY.fontName(wb(), st.font || {}); }, options: () => L.fontSections({ major: wb().theme?.major, minor: wb().theme?.minor }), preview: (v) => `font-family:${LY.fontStack(v)}`, note: L.fontNote, listCls: 'fonts', onChange: (v) => { if (G().guardProtect('formatCells')) return; L.addRecentFont(v); O.format(sh(), G().ranges(), { font: { name: v, scheme: undefined } }, L.N('Font')); G().paint(); } }, o)),
+    size: (o) => ui.combo(Object.assign({ id: 'fontsize', width: 44, tip: 'Font Size', value: () => String((curStyle().font || {}).sz || 10), options: () => L.SIZE_LIST, onChange: (v) => A.setFontSize(parseFloat(v)) }, o)),
+    zoom: (o) => ui.combo(Object.assign({ id: 'zoombox', width: 64, tip: 'Zoom', value: () => (sh().view.zoom || 100) + '%', options: () => ['200%', '100%', '75%', '50%', '25%', { value: 'Selection', label: L.t('Selection') }], onChange: (v) => { if (/^sel/i.test(v)) { A.zoomToSelection(); return; } const n = parseInt(v, 10); if (n >= 10 && n <= 400) G().setZoom(n); else ui.msg('Enter a number between 10 and 400.', { icon: 'warn' }); } }, o)),
   };
   A.menus = {
     autoSum: (at) => ui.openMenu([
@@ -546,19 +601,23 @@
     const fillSplit = ui.tbSplit('fillColorApply', A.menus.fill);
     const fontSplit = ui.tbSplit('fontColorApply', A.menus.fontColor);
     const borderSplit = ui.tbSplit('bordersApply', A.menus.borders);
-    TB.standard = ui.toolbar('standard', 'Standard', ['newBook', 'open', 'save', '|', 'printQuick', 'printPreview', 'spelling', '|', 'cut', 'copy', 'paste', 'formatPainter', '|', 'undo', 'redo', '|', 'hyperlink', sumSplit, 'sortAsc', 'sortDesc', '|', 'chartWizard', ui.tbButton('tb_drawing', { icon: 'drawing' }), zoomCombo, '|', 'help']);
+    TB.standard = ui.toolbar('standard', 'Standard', ['newBook', 'open', 'save', '|', 'printQuick', 'printPreview', 'spelling', '|', 'cut', 'copy', 'paste', 'formatPainter', '|', ui.tbSplit('undo', (r) => A.historyMenu(r, 'undo')), ui.tbSplit('redo', (r) => A.historyMenu(r, 'redo')), '|', 'hyperlink', sumSplit, 'sortAsc', 'sortDesc', '|', 'chartWizard', ui.tbButton('tb_drawing', { icon: 'drawing' }), '|', zoomCombo, '|', 'help']);
     TB.formatting = ui.toolbar('formatting', 'Formatting', [fontCombo, sizeCombo, '|', 'bold', 'italic', 'underline', '|', 'alignLeft', 'alignCenter', 'alignRight', 'mergeCenter', '|', 'currencyStyle', 'percentStyle', 'commaStyle', 'incDecimal', 'decDecimal', '|', 'decIndent', 'incIndent', '|', borderSplit, fillSplit, fontSplit]);
     TB.borders = ui.toolbar('borders', 'Borders', [ui.tbSplit('bordersApply', A.menus.borders), ui.tbButton('borderNone', { icon: 'bordersNone' }), ui.tbButton('borderOutline', { icon: 'bordersOut' })]);
     TB.auditing = ui.toolbar('auditing', 'Formula Auditing', ['traceError', '|', 'tracePrecedents', 'traceDependents', 'removeArrows', '|', 'insertComment', 'validation', 'circleInvalid', 'clearCircles', '|', 'watchWindow', 'evaluateFormula']);
     TB.reviewing = ui.toolbar('reviewing', 'Reviewing', ['insertComment', 'showHideComment', 'deleteComment', '|', 'showComments']);
     TB.list = ui.toolbar('list', 'List', [ui.tbDrop('&List', null, (at) => ui.openMenu(['insertRows', 'insertCols', '-', 'sortDlg', 'autoFilter', '-', 'totalRow', 'convertToRange'], at)), 'totalRow']);
     TB.chart = ui.toolbar('chart', 'Chart', [ui.tbDrop('Chart Type', 'chart', (at) => L.chartWizard && L.chartWizard.typeMenu(at)), ui.tbButton('formatObject', { label: 'Format' })]);
-    TB.drawing = ui.toolbar('drawing', 'Drawing', [ui.tbDrop('D&raw', 'draw', A.menus.draw), '|',
-      ui.tbButton('insertShape', { icon: 'rect' }), ui.tbButton('insertTextBox'), ui.tbButton('insertPicture'), '|', ui.tbButton('fillColorApply')]);
-    const row1 = h('div', { class: 'tb-row' }), row2 = h('div', { class: 'tb-row' });
-    row1.append(TB.standard, TB.formatting);
-    row2.append(TB.borders, TB.auditing, TB.reviewing, TB.list, TB.chart, TB.drawing);
-    host.append(row1, row2);
+    const asBtn = ui.tbDrop('A&utoShapes', null, (r) => L.drawing.autoShapesMenu(r), 'AutoShapes');
+    asBtn.dataset.as = '';
+    TB.drawing = ui.toolbar('drawing', 'Drawing', [ui.tbDrop('D&raw', 'draw', A.menus.draw), '|', asBtn,
+      'drawLine', 'drawArrow', 'drawRect', 'drawOval', ui.tbButton('insertTextBox'), '|', 'insertClipArt', ui.tbButton('insertPicture'), '|', ui.tbButton('fillColorApply')]);
+    const row1 = h('div', { class: 'tb-row' }, TB.standard), row2 = h('div', { class: 'tb-row' }, TB.formatting);
+    const row3 = h('div', { class: 'tb-row' }, TB.borders, TB.auditing, TB.reviewing, TB.list, TB.chart);
+    L.$('#drawrow').appendChild(TB.drawing);   /* docked above the status bar, as in Office 2003 */
+    host.append(h('div', { class: 'tb-pair' }, row1, row2), row3);
+    A.tbRows = [row1, row2, row3];
+    ui.toolbarPrefs(A.opts);
     A.updateToolbars();
   }
   function borderPalette(el) {
@@ -583,8 +642,8 @@
   A.toggleToolbar = (id, force) => { const cur = A.toolbarVisible(id); A.opts.toolbars[id] = force != null ? force : !cur; A.updateToolbars(); A.saveOpts(); };
   A.updateToolbars = function () {
     for (const id in TB) { const v = A.toolbarVisible(id); TB[id].hidden = !v; }
-    const r2 = TB.borders && TB.borders.parentElement;
-    if (r2) r2.hidden = !Array.from(r2.children).some((x) => !x.hidden);
+    for (const r of A.tbRows || []) r.hidden = Array.from(r.children).every((x) => x.hidden);
+    if (TB.drawing) L.$('#drawrow').hidden = TB.drawing.hidden;
     ui.refresh();
   };
   const curStyle = () => { const s = G().sel(); return LY.styleOf(sh(), s.r, s.c, sh().get(s.r, s.c)); };
@@ -593,13 +652,16 @@
   let sbMode, sbText, sbCalc, sbInd = {};
   function buildStatus() {
     const sb = L.$('#statusbar');
-    sbMode = h('div', { class: 'sb-cell mode', text: 'Ready' });
+    sbMode = h('div', { class: 'sb-cell mode', text: L.N('Ready') });
     sbText = h('div', { class: 'sb-cell grow' });
     sbCalc = h('div', { class: 'sb-cell calc', 'data-tip': 'Right-click to choose the AutoCalculate function' });
     sbCalc.addEventListener('contextmenu', (e) => { e.preventDefault(); calcMenu(e); });
     sbCalc.addEventListener('click', (e) => calcMenu(e));
     sb.append(sbMode, sbText, sbCalc);
-    for (const k of ['CAPS', 'NUM', 'SCRL', 'END']) { sbInd[k] = h('div', { class: 'sb-cell ind off', text: k }); sb.appendChild(sbInd[k]); }
+    for (const k of [L.N('CAPS'), L.N('NUM'), L.N('SCRL'), L.N('END')]) { sbInd[k] = h('div', { class: 'sb-cell ind off opt', text: k }); sb.appendChild(sbInd[k]); }
+    // the right end, as in the other apps (ui.js): view buttons and the zoom slider of the active sheet
+    sb.appendChild(h('div', { class: 'sb-right' }, ui.statusGroup(['viewNormal', 'viewPageBreak']),
+      ui.zoomSlider({ min: 10, max: 400, value: () => sh().view.zoom || 100, set: (p) => G().setZoom(p), dialog: 'zoomDlg' }), ui.paneToggle('taskPane')));
     document.addEventListener('keydown', (e) => { if (e.getModifierState) { sbInd.CAPS.classList.toggle('off', !e.getModifierState('CapsLock')); sbInd.NUM.classList.toggle('off', !e.getModifierState('NumLock')); sbInd.SCRL.classList.toggle('off', !e.getModifierState('ScrollLock')); G().scrollLock = e.getModifierState('ScrollLock'); } }, true);
   }
   function calcMenu(e) {
@@ -619,19 +681,19 @@
     const list = circularCells();
     if (!list.length) return '';
     const n = list.find((x) => x.sh === sh()) || list[0];
-    return 'Circular: ' + (n.sh === sh() ? '' : F.quoteSheet(n.sh.name) + '!') + F.cellName(n.r, n.c);
+    return L.t('Circular: {0}', (n.sh === sh() ? '' : F.quoteSheet(n.sh.name) + '!') + F.cellName(n.r, n.c));
   }
   L.bus.on('changed', () => {
     const fresh = circularCells().filter((n) => !warnedCircular.has(n.cell));
     if (!fresh.length) return;
     for (const n of circularCells()) warnedCircular.add(n.cell);
-    setTimeout(() => ui.msg('Microsoft Office Excel cannot calculate a formula. Cell references in the formula refer to the formula\'s result, creating a circular reference.\n\nTo fix it, remove or change the reference, or turn on iterative calculation (Tools ▸ Options ▸ Calculation).'.replace('Microsoft Office Excel', 'Ledger'), { icon: 'warn' }), 0);
+    setTimeout(() => ui.msg('Ledger cannot calculate a formula. Cell references in the formula refer to the formula\'s result, creating a circular reference.\n\nTo fix it, remove or change the reference, or turn on iterative calculation (Tools ▸ Options ▸ Calculation).', { icon: 'warn' }), 0);
   });
   const updateStatus = L.debounce(() => {
     if (!sbMode || !G().wb) return;
     const ed = L.editor;
-    sbMode.textContent = ed.active ? (ed.mode === 'point' ? 'Point' : ed.mode === 'edit' ? 'Edit' : 'Enter') : G().state.fillTo ? 'Ready' : 'Ready';
-    sbText.textContent = statusText || (wb().calcPr.mode === 'manual' && wb().needsCalc ? 'Calculate' : '') || (A.painter.on() ? 'Click on the cells to apply formatting' : '') || circularText();
+    sbMode.textContent = ed.active ? (ed.mode === 'point' ? L.t('Point|mode') : ed.mode === 'edit' ? L.t('Edit|mode') : L.t('Enter|mode')) : L.t('Ready');
+    sbText.textContent = statusText || (wb().calcPr.mode === 'manual' && wb().needsCalc ? L.t('Calculate') : '') || (A.painter.on() ? L.t('Click on the cells to apply formatting') : '') || circularText();
     sbInd.END.classList.toggle('off', !G().endMode());
     /* AutoCalculate */
     const fn = A.opts.autoCalcFn || 'SUM';
@@ -656,12 +718,12 @@
     const show = (v) => (typeof v === 'number' ? NF.text(st.nf && !/^General$/i.test(st.nf) ? st.nf : 'General', v, { date1904: wb().date1904 }) : v);
     let t = '';
     if (err && fn !== 'COUNTA' && fn !== 'COUNT') t = '';
-    else if (fn === 'SUM') t = 'Sum=' + show(NF.r15(sum));
-    else if (fn === 'AVERAGE') t = cnt ? 'Average=' + show(NF.r15(sum / cnt)) : '';
-    else if (fn === 'COUNTA') t = 'Count=' + cnta;
-    else if (fn === 'COUNT') t = 'Count Nums=' + cnt;
-    else if (fn === 'MAX') t = 'Max=' + show(cnt ? mx : 0);
-    else if (fn === 'MIN') t = 'Min=' + show(cnt ? mn : 0);
+    else if (fn === 'SUM') t = L.t('Sum={0}', show(NF.r15(sum)));
+    else if (fn === 'AVERAGE') t = cnt ? L.t('Average={0}', show(NF.r15(sum / cnt))) : '';
+    else if (fn === 'COUNTA') t = L.t('Count={0}', cnta);
+    else if (fn === 'COUNT') t = L.t('Count Nums={0}', cnt);
+    else if (fn === 'MAX') t = L.t('Max={0}', show(cnt ? mx : 0));
+    else if (fn === 'MIN') t = L.t('Min={0}', show(cnt ? mn : 0));
     sbCalc.textContent = t;
   }, 60);
   A.updateStatus = updateStatus;
@@ -674,11 +736,11 @@
       const s = G().sel(), w = wb();
       const rg = s.ranges[s.active];
       const d = G().selectedObject();
-      if (d) { nb.value = d.name || 'Object'; return; }
+      if (d) { nb.value = d.name || L.t('Object'); return; }
       /* a defined name that matches the selection exactly is shown instead of the address */
       const exact = w.names.find((n) => !n.hidden && (n.scope == null || n.scope === w.active) && (() => { try { const a = F.parse(n.ref); return a.t === 'area' || a.t === 'ref' ? sameRange(a, rg) : false; } catch (e) { return false; } })());
       if (exact) { nb.value = exact.name; return; }
-      if (G().state.fillTo || (rg.r1 !== rg.r2 || rg.c1 !== rg.c2) && L.editor.active === false && A._dragging) { nb.value = (rg.r2 - rg.r1 + 1) + 'R x ' + (rg.c2 - rg.c1 + 1) + 'C'; return; }
+      if (G().state.fillTo || (rg.r1 !== rg.r2 || rg.c1 !== rg.c2) && L.editor.active === false && A._dragging) { nb.value = L.t('{0}R x {1}C', rg.r2 - rg.r1 + 1, rg.c2 - rg.c1 + 1); return; }
       nb.value = w.r1c1 ? 'R' + (s.r + 1) + 'C' + (s.c + 1) : F.cellName(s.r, s.c);
     };
     const sameRange = (a, rg) => { if (a.sheet && a.sheet.toLowerCase() !== sh().name.toLowerCase()) return false; if (a.t === 'ref') return rg.r1 === a.r && rg.r2 === a.r && rg.c1 === a.c && rg.c2 === a.c; return rg.r1 === Math.min(a.r1, a.r2) && rg.r2 === Math.max(a.r1, a.r2) && rg.c1 === Math.min(a.c1, a.c2) && rg.c2 === Math.max(a.c1, a.c2); };
@@ -709,7 +771,7 @@
       const r = L.$('#namebox-wrap').getBoundingClientRect();
       const names = wb().names.filter((n) => !n.hidden && !/^_xlnm\./.test(n.name) && (n.scope == null || n.scope === wb().active));
       const tables = wb().tables.map((t) => t.name);
-      ui.openMenu(names.length || tables.length ? names.map((n) => ({ label: n.name.replace(/&/g, '&&'), run: () => A.goToRef(n.name) })).concat(tables.map((t) => ({ label: t, run: () => A.goToRef(t) }))) : [{ label: '(no names)', disabled: true }], { left: r.left, bottom: r.bottom });
+      ui.openMenu(names.length || tables.length ? names.map((n) => ({ label: n.name.replace(/&/g, '&&'), raw: true, run: () => A.goToRef(n.name) })).concat(tables.map((t) => ({ label: t.replace(/&/g, '&&'), raw: true, run: () => A.goToRef(t) }))) : [{ label: '(no names)', disabled: true }], { left: r.left, bottom: r.bottom });
     });
   }
   /** select a reference typed in the Name Box or Go To: A1, A1:B5, Sheet2!C3, a name or a table */
@@ -832,8 +894,7 @@
     if (l.location) { if (!A.goToRef(l.location)) ui.msg('Reference is not valid.', { icon: 'warn' }); return; }
     if (!l.target) return;
     if (/^#/.test(l.target)) { A.goToRef(l.target.slice(1)); return; }
-    if (/^(https?:|mailto:|ftp:)/i.test(l.target)) { const a = h('a', { href: l.target, target: '_blank', rel: 'noopener noreferrer' }); document.body.appendChild(a); a.click(); a.remove(); return; }
-    ui.msg('Cannot open the specified file.\n\n' + l.target, { icon: 'warn' });
+    ui.linkDialog(l.target);   // a web or mail address, or a file: shown to copy, never opened from here
   };
   /** Alt+Down: validation list, else the column's distinct entries */
   A.pickList = function () {
@@ -849,7 +910,7 @@
       items = Array.from(set.values()).sort((a, b) => C.strCmp(a, b));
     }
     if (!items.length) return;
-    L.editor.pickList(items, (v) => { O.tx(wb(), 'Typing', () => O.enter(shx, s.r, s.c, typeof v === 'number' ? String(v) : String(v).replace(/^=/, "'="))); G().paint(); L.editor.show(); });
+    L.editor.pickList(items, (v) => { O.tx(wb(), L.N('Typing'), () => O.enter(shx, s.r, s.c, typeof v === 'number' ? String(v) : String(v).replace(/^=/, "'="))); G().paint(); L.editor.show(); });
   };
   /** double-click on the fill handle: fill down as far as the column to the left has data */
   A.fillDownToData = function () {
@@ -874,7 +935,7 @@
       return rg;
     });
     if (G().guardProtect(null, true, ranges)) return;
-    O.tx(wb(), 'Fill ' + dir[0].toUpperCase() + dir.slice(1), () => {
+    O.tx(wb(), { down: 'Fill Down', up: 'Fill Up', right: 'Fill Right', left: 'Fill Left' }[dir], () => {
       for (const rg of ranges) {
         if (dir === 'down') { const src = rg.r1 === rg.r2 ? { r1: rg.r1 - 1, c1: rg.c1, r2: rg.r1 - 1, c2: rg.c2 } : { r1: rg.r1, c1: rg.c1, r2: rg.r1, c2: rg.c2 }; if (src.r1 < 0) continue; O.autoFill(shx, src, { r1: src.r1, c1: rg.c1, r2: rg.r2, c2: rg.c2 }, 'copy'); }
         if (dir === 'up') { const src = rg.r1 === rg.r2 ? { r1: rg.r2 + 1, c1: rg.c1, r2: rg.r2 + 1, c2: rg.c2 } : { r1: rg.r2, c1: rg.c1, r2: rg.r2, c2: rg.c2 }; O.autoFill(shx, src, { r1: rg.r1, c1: rg.c1, r2: src.r2, c2: rg.c2 }, 'copy'); }
@@ -893,7 +954,7 @@
     const st = LY.styleOf(shx, rg.r1, rg.c1, shx.get(rg.r1, rg.c1));
     const font = LY.cssFont(Object.assign({}, st.font, { name: LY.fontName(wb(), st.font || {}) }), 1);
     const lines = L.render.wrapLines(font, words.join(' '), width - 6);
-    O.tx(wb(), 'Justify', () => {
+    O.tx(wb(), L.N('Justify'), () => {
       for (let r = rg.r1; r <= Math.max(rg.r2, rg.r1 + lines.length - 1); r++) O.setValue(shx, r, rg.c1, lines[r - rg.r1] != null ? lines[r - rg.r1] : null);
     });
   };
@@ -1039,7 +1100,7 @@
     }
     /* a range: totals below each column (or right of each row) */
     const rr = O.clip(shx, rg);
-    O.tx(wb(), 'AutoSum', () => {
+    O.tx(wb(), L.N('AutoSum'), () => {
       const lastRowEmpty = (() => { for (let c = rr.c1; c <= rr.c2; c++) { const cl = shx.get(rr.r2, c); if (cl && cl.v != null) return false; } return true; })();
       const lastColEmpty = (() => { for (let r = rr.r1; r <= rr.r2; r++) { const cl = shx.get(r, rr.c2); if (cl && cl.v != null) return false; } return true; })();
       if (rr.r1 !== rr.r2 && (lastRowEmpty || !lastColEmpty)) {
@@ -1115,7 +1176,7 @@
     const go = (ax) => {
       const shx = sh();
       const list = ax === 'r' ? A.selRows() : A.selCols();
-      O.structural(shx, d > 0 ? 'Group' : 'Ungroup', () => {
+      O.structural(shx, d > 0 ? L.N('Group') : L.N('Ungroup'), () => {
         for (const i of list) {
           const o = ax === 'r' ? shx.rowObj(i) : shx.colObj(i);
           const lvl = Math.max(0, Math.min(7, (o.level || 0) + d));
@@ -1240,12 +1301,27 @@
     L.dlg.comment(r, c, cm);
   };
 
+  A.setFontSize = (n) => {
+    if (!(n >= 1 && n <= 409)) { ui.msg('The number must be between 1 and 409.', { icon: 'warn' }); return; }
+    if (G().guardProtect('formatCells')) return;
+    O.format(sh(), G().ranges(), { font: { sz: n } }, 'Font Size');
+    O.tx(wb(), L.N('AutoFit'), () => { for (const r of A.selRows()) O.autoRow(sh(), r); });
+    G().paint();
+  };
+  /** Home ▸ Increase / Decrease Font Size: the next size in the Font Size list, as Excel */
+  A.stepFont = (d) => {
+    const cur = (curStyle().font || {}).sz || 11, list = L.SIZE_LIST.filter(Number.isInteger);
+    A.setFontSize(d > 0 ? list.find((x) => x > cur) || Math.min(409, cur + 10) : [...list].reverse().find((x) => x < cur) || Math.max(1, cur - 1));
+  };
+
   /* pictures */
   A.insertPicture = async function () {
     const files = await L.pickFiles('image/*,.emf,.wmf', true);
     for (const f of files) await A.insertPictureFile(f);
   };
-  A.insertPictureFile = async function (file) {
+  /** a clip from the Clip Art pane (common/clipart.js), an inch and a third across at the active cell */
+  A.insertClipArt = async (it) => A.insertPictureFile(new File([await L.clipart.toPNG(it, 512)], it.name + '.png', { type: 'image/png' }), 128);
+  A.insertPictureFile = async function (file, maxPx) {
     if (G().guardProtect('objects')) return;
     const w = wb(), shx = sh(), s = G().sel();
     const bytes = new Uint8Array(await L.readAsArrayBuffer(file));
@@ -1267,14 +1343,14 @@
     const id = 'img' + (w.media.size + 1) + '_' + Date.now().toString(36);
     w.media.set(id, { bytes: data, ext, type, name: file.name.replace(/\.svg$/i, '.png') });
     const dims = await new Promise((res) => { const url = URL.createObjectURL(new Blob([bytes], { type: file.type || L.extToMime(ext) })); const im = new Image(); im.onload = () => { res({ w: im.naturalWidth, h: im.naturalHeight }); URL.revokeObjectURL(url); }; im.onerror = () => res({ w: 200, h: 150 }); im.src = url; });
-    const scale = Math.min(1, 480 / dims.w, 360 / dims.h);
+    const scale = Math.min(1, (maxPx || 480) / dims.w, (maxPx || 360) / dims.h);
     const d = { kind: 'image', media: id, name: 'Picture ' + (shx.drawings.length + 1), id: shx.drawings.length + 2, anchor: { type: 'one', from: { r: s.r, c: s.c, rOff: 0, cOff: 0 }, w: dims.w * scale * 0.75, h: dims.h * scale * 0.75 } };
     O.tx(w, 'Insert Picture', () => O.setDrawings(shx, shx.drawings.concat([d])));
     G().selectObject(d);
   };
   A.deleteObject = function (d) {
     const shx = sh();
-    O.tx(wb(), 'Delete', () => O.setDrawings(shx, shx.drawings.filter((x) => x !== d)));
+    O.tx(wb(), L.N('Delete'), () => O.setDrawings(shx, shx.drawings.filter((x) => x !== d)));
     G().deselectObject(); G().syncObjects(true);
   };
   A.sheetBackground = async function () {
@@ -1286,7 +1362,7 @@
     const bytes = new Uint8Array(await L.readAsArrayBuffer(f));
     const id = 'bg' + Date.now().toString(36);
     wb().media.set(id, { bytes, ext: (f.name.split('.').pop() || 'png').toLowerCase(), type: f.type, name: f.name });
-    O.tx(wb(), 'Background', () => O.sheetProp(wb(), shx, 'background', id));
+    O.tx(wb(), L.N('Background'), () => O.sheetProp(wb(), shx, 'background', id));
     G().paint();
   };
   A.pasteAsHyperlink = function () {
@@ -1385,7 +1461,7 @@
       const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
       if (!files.length) return;
       e.preventDefault();
-      const books = files.filter((f) => /\.(xlsx|xlsm|xltx|xltm|csv|txt|tsv|prn|xml|xls)$/i.test(f.name));
+      const books = files.filter((f) => /\.(xlsx|xlsm|xltx|xltm|csv|txt|tsv|prn|xml|xls|xlt)$/i.test(f.name));
       if (books.length) A.openFiles(books);
       const imgs = files.filter((f) => /^image\//.test(f.type));
       for (const f of imgs) A.insertPictureFile(f);
@@ -1424,7 +1500,7 @@
     const launch = window.VO && VO.launch;
     const tpl = launch && launch.template && L.panes && L.panes.TEMPLATES[launch.template];
     const w = tpl ? L.panes.buildTemplate(launch.template) : launch ? A.blankWorkbook() : A.sampleWorkbook();
-    untitled = 1;
+    untitled = (launch && launch.n) || 1;   // the desktop app's number for it
     A.prepare(w);
     G().init(w);
     L.editor.init();
@@ -1436,9 +1512,12 @@
     buildTabNav();
     buildNameBox();
     if (L.panes) L.panes.task.mount(L.$('#taskpane'));
-    /* the open task pane follows the selected object to its tool set (common/ribbon.js) */
-    if (L.panes) L.ribbonUI.follow({ task: L.panes.task, sets: { chart: true, picture: true, drawing: true }, on: () => A.opts.paneFollows !== false });
-    A.addBook(w, tpl ? tpl.name.replace(/\s+/g, '') + '1' : 'Book1', { type: 'xlsx', untitled: true });
+    /* the task pane follows the selected object to its tool set, opening and closing itself (common/ribbon.js) */
+    const taskPref = { get: () => A.opts.taskOpen, set: (v) => { A.opts.taskOpen = v; A.saveOpts(); } };
+    if (L.panes) L.ribbonUI.follow({ task: L.panes.task, sets: { chart: true, picture: true, drawing: true }, on: () => A.opts.paneFollows !== false, open: () => A.toggleTask(true), close: () => A.toggleTask(false), pref: taskPref,
+      room: () => L.$('#vscroll').getBoundingClientRect().left,
+      target: () => { const el = L.$('.gobj.sel'); return el ? el.getBoundingClientRect() : null; } });
+    A.addBook(w, (tpl ? tpl.name.replace(/\s+/g, '') : 'Book') + untitled, { type: 'xlsx', untitled: true });
     setupDrop();
     L.bus.on('selection', () => { updateStatus(); ui.refresh(); A.updateToolbars(); });
     L.bus.on('changed', () => { updateStatus(); ui.refresh(); renderTabsSoon(); });
@@ -1456,8 +1535,12 @@
         await A.openFiles([f]);
         /* an unsaved version: the changes are not saved yet, and a never-saved workbook still needs Save As */
         const b = book();
+        /* a workbook a page made (desktop app): never saved */
+        if (o && o.made && b) { b.untitled = true; b.saved = false; b.name = o.name.replace(/\.(xlsx|xlsm|xltx|xltm)$/i, ''); updateTitle(); }
         if (o?.draft && b) L.opc.recoverLosses(b.wb, o.lossState);
-        if (o && o.draft && b) { b.dirty = true; b.name = o.saved ? o.name : o.name.replace(/\.(xlsx|xlsm|xltx|xltm)$/i, ''); b.untitled = !o.saved; b.saved = !!o.saved; updateTitle(); A.status('Recovered the unsaved changes. Save the workbook to keep them.'); ui.refresh(); }
+        if (o && o.draft && b) { b.dirty = true; b.name = o.saved ? o.name : o.name.replace(/\.(xlsx|xlsm|xltx|xltm)$/i, ''); b.untitled = !o.saved; b.saved = !!o.saved; updateTitle(); A.status(L.t('Recovered the unsaved changes. Save the workbook to keep them.')); ui.refresh(); }
+        /* the draft is a workbook (snapshot); a file of text, XML Spreadsheet or a web page is saved as what it is */
+        if (o && o.draft && o.saved && b) b.type = FILE_TYPES[(o.name.split('.').pop() || '').toLowerCase()] || b.type;
       },
       snapshot: (b) => L.xlsxWrite.write(b.wb, { type: L.opc.formats[b.type] ? b.type : b.wb.ooxmlFormat || 'xlsx', password: b.password }),
       docInfo(b) {
@@ -1468,6 +1551,8 @@
       isDirty: (b) => !!(b && b.dirty),
       current: () => book(),
       showRecovery() { A.opts.taskOpen = true; L.$('#taskpane').hidden = false; L.panes.task.show('recovery'); },
+      pristine,
+      close: confirmClose,
       thumb: gridThumb,
       message: (t) => ui.msg(t, { icon: 'warn' }),
       templates: () => Object.entries(L.panes.TEMPLATES).map(([id, t]) => ({ id, name: t.name })),
@@ -1484,7 +1569,9 @@
   }
   const renderTabsSoon = L.debounce(() => renderTabs(), 30);
   if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => A.init());
-    else setTimeout(() => A.init(), 0);
+    /* once the page and the UI's dictionary are here (common/i18n.js) */
+    const boot = () => (window.VO && VO.i18n ? VO.i18n.whenReady(() => A.init()) : A.init());
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else setTimeout(boot, 0);
   }
 })(typeof window !== 'undefined' ? window : globalThis);

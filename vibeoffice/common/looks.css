@@ -7,7 +7,7 @@
   color-scheme: light;
   --theme-color: #2a64c8;   /* the browser's own bar (meta theme-color) */
   --tray-radius: 3px; --ctl-radius: 2px;   /* toolbars and panels; buttons and fields */
-  --ui-font: Tahoma, "Segoe UI", Verdana, Geneva, "DejaVu Sans", sans-serif;
+  --ui-font: Tahoma, "Segoe UI", Verdana, Geneva, "DejaVu Sans", var(--ui-cjk, sans-serif);
   --ui-size: 11px;
   /* command bars and toolbars */
   --tb-a: #E3EFFF; --tb-b: #CBE1FC; --tb-c: #7BA4E0; --tb-edge: #5e85c6;
@@ -30,6 +30,7 @@
   --muted: #4c5a72; --dis-ink: #8d8d8d; --dis-ink-2: #888;
   /* surfaces, selection, grids */
   --surface: #fff; --canvas: #9097A3; --work: #B7C6E2;
+  --check: #316AC5;   /* checked boxes, radios and sliders in dialogs and panes */
   --sel: #316AC5; --sel-ink: #fff; --sel-line: #1b3d7a; --sel-soft: #c6d6f3; --sel-pale: #dce6f8; --sel-pale-2: #e8eefc;
   --rule: #c5c5c5; --cell-line: #8a9bb8; --grid-line: #888; --grid-line-2: #e3e3e3; --sample-line: #b5b5b5; --bd-on: #ffe6a8;
   --sheet-grid: #c0c0c0; --sheet-hdr-a: #f4f4f4; --sheet-hdr-b: #dcdcdc;
@@ -64,6 +65,7 @@
   --card-hot-border: #E3A23B; --card-thumb-bg: #f3f6fb; --card-thumb-line: #b8c7df; --start-on-b: #e6eefc; --start-rule: #a9c1ea;
   --start-line: #c3d3ee; --error-ink: #a3300b; --badge-bg: #fde3c4; --badge-ink: #8a3b00; --rm-bg: rgba(255,255,255,.9);
   --notice-bg: #eef8f1; --notice-hot: #dcf0e2; --notice-line: #9fcfae; --notice-mark: #1f8a4c; --notice-ink: #14572f;
+  --warn-bg: #fff8d6; --warn-line: #e3c86e; --warn-mark: #c98a00; --warn-ink: #4f3a00;
   --drop-bg: rgba(214,227,248,.85);
   /* ribbon (looks with layout 'ribbon'; common/ribbon.js) */
   --rb-bg: #C4DAFA; --rb-panel: #F3F7FE; --rb-line: #9DB6E4; --rb-tab-ink: #0B2E7C; --rb-tab-on-ink: #0B2E7C; --rb-tab-hot: #E3EFFF;
@@ -80,7 +82,7 @@
 [data-look="paper"], [data-look="paper2016"] {
   --theme-color: #FAF8F4;
   --tray-radius: 10px; --ctl-radius: 6px;
-  --ui-font: system-ui, "Segoe UI", "Helvetica Neue", Ubuntu, Cantarell, "DejaVu Sans", sans-serif;
+  --ui-font: system-ui, "Segoe UI", "Helvetica Neue", Ubuntu, Cantarell, "DejaVu Sans", var(--ui-cjk, sans-serif);
   --ui-size: 12px;
   --p-paper: #FAF8F4; --p-paper-2: #F3F0EA; --p-line: #E2DDD4; --p-line-strong: #CFC8BC;
   --p-accent: #0F6F74; --p-accent-ink: #0A5357; --p-accent-soft: #E2EFEE; --p-accent-mid: #C9E2E0;
@@ -100,6 +102,7 @@
   --ink: #24211C; --ink-2: #2E2A24; --ink-3: #3B372F; --ink-4: #4A463F; --ink-5: #5E584E; --ink-key: #24211C;
   --muted: #7A7368; --dis-ink: #B0A99D; --dis-ink-2: #A39C90;
   --surface: #fff; --canvas: #E9E5DE; --work: #E9E5DE;
+  --check: var(--p-accent);
   --sel: var(--p-accent); --sel-ink: #fff; --sel-line: var(--p-accent-ink); --sel-soft: var(--p-accent-mid);
   --sel-pale: var(--p-accent-soft); --sel-pale-2: var(--p-accent-soft);
   --rule: var(--p-line); --cell-line: var(--p-line-strong); --grid-line: var(--p-line-strong); --grid-line-2: #EFEBE4;
@@ -130,6 +133,7 @@
   --card-hot-border: var(--p-accent-mid); --card-thumb-bg: var(--p-paper-2); --card-thumb-line: var(--p-line); --start-on-b: var(--p-accent-soft); --start-rule: var(--p-line);
   --start-line: var(--p-line); --error-ink: #A3300B; --badge-bg: #FCE7CF; --badge-ink: #8A3B00; --rm-bg: rgba(255,255,255,.9);
   --notice-bg: #EBF4EE; --notice-hot: #DBEDE1; --notice-line: #B2D5BF; --notice-mark: #2E8650; --notice-ink: #1E5A36;
+  --warn-bg: #FBF4DE; --warn-line: #E5D4A6; --warn-mark: #B7791F; --warn-ink: #56421A;
   --drop-bg: rgba(226,239,238,.9);
   --rb-bg: var(--p-paper); --rb-panel: #fff; --rb-line: var(--p-line); --rb-tab-ink: #4A463F; --rb-tab-on-ink: var(--p-accent-ink); --rb-tab-hot: var(--p-paper-2);
   --rb-label-ink: #8C857A; --rb-ctx: #A85A1E; --rb-ctx-bg: #FBF0E4; --rb-file-ink: var(--p-accent);
@@ -183,6 +187,7 @@
 :is([data-look="paper"], [data-look="paper2016"]) .dlg textarea, :is([data-look="paper"], [data-look="paper2016"]) .tp-body input[type=text], :is([data-look="paper"], [data-look="paper2016"]) .tp-body select { height: 26px; border-radius: 6px; padding: 1px 6px; }
 :is([data-look="paper"], [data-look="paper2016"]) .dlg textarea { height: auto; }
 :is([data-look="paper"], [data-look="paper2016"]) .dlg select[size] { height: auto; }
+:is([data-look="paper"], [data-look="paper2016"]) .dlg .cpk { height: 26px; border-radius: 6px; padding: 0 6px; }
 :is([data-look="paper"], [data-look="paper2016"]) .dlg fieldset, :is([data-look="paper"], [data-look="paper2016"]) .grp { border-radius: 10px; padding: 6px 10px 10px; }
 :is([data-look="paper"], [data-look="paper2016"]) .dlg legend, :is([data-look="paper"], [data-look="paper2016"]) .grp legend { color: var(--muted); font-weight: 600; }
 :is([data-look="paper"], [data-look="paper2016"]) .spin { height: 26px; border-radius: 6px; overflow: hidden; }
@@ -212,3 +217,10 @@
 :is([data-look="paper"], [data-look="paper2016"]) dialog form button { height: 28px; border-radius: 6px; background: var(--p-accent); border-color: var(--p-accent); color: #fff; box-shadow: none; }
 :is([data-look="paper"], [data-look="paper2016"]) dialog form button:hover { background: var(--p-accent-ink); }
 :is([data-look="paper"], [data-look="paper2016"]) .combo-in { font-size: 11px; }   /* the boxes' widths are set for 11 px text */
+
+/* the UI's language (<html lang>, common/lang.js): Japanese, Korean and Chinese text in the fonts made for those UIs, after each
+   look's own fonts, which have no such letters */
+:root:lang(ja) { --ui-cjk: "Meiryo UI", "Yu Gothic UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Noto Sans JP", sans-serif; }
+:root:lang(ko) { --ui-cjk: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", sans-serif; }
+:root:lang(zh-CN) { --ui-cjk: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif; }
+:root:lang(zh-Hant) { --ui-cjk: "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", sans-serif; }

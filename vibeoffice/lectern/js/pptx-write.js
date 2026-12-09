@@ -52,7 +52,7 @@
         const gs = stops.map((s) => `<a:gs pos="${Math.round(L.clamp(s.p, 0, 1) * 100000)}">${clr(s.c, s.a, design)}</a:gs>`).join('');
         const shade = f.path && f.path !== 'lin'
           ? `<a:path path="${f.path === 'rect' ? 'rect' : f.path === 'shape' ? 'shape' : 'circle'}">${(() => { const [fx, fy] = f.focus || [0.5, 0.5]; return `<a:fillToRect l="${Math.round(fx * 100000)}" t="${Math.round(fy * 100000)}" r="${Math.round((1 - fx) * 100000)}" b="${Math.round((1 - fy) * 100000)}"/>`; })()}</a:path>`
-          : `<a:lin ang="${Math.round((((f.ang || 0) % 360) + 360) % 360 * 60000)}" scaled="1"/>`;
+          : `<a:lin ang="${Math.round((((f.ang || 0) % 360) + 360) % 360 * 60000)}" scaled="${f.scaled === false ? 0 : 1}"/>`;
         return `<a:gradFill rotWithShape="1"><a:gsLst>${gs}</a:gsLst>${shade}</a:gradFill>`;
       }
       case 'patt': return `<a:pattFill prst="${f.prst || 'pct50'}"><a:fgClr>${clr(f.fg || '#000000', null, design)}</a:fgClr><a:bgClr>${clr(f.bg || '#FFFFFF', null, design)}</a:bgClr></a:pattFill>`;
@@ -121,10 +121,12 @@
   }
 
   /* ---------- text ---------- */
-  const fontRef = (f) => (f === '+mj' ? '+mj-lt' : f === '+mn' ? '+mn-lt' : f);
+  /* the language new text is in: the presentation's (its default text style), as PowerPoint marks typed text */
+  let textLang = 'en-US';
+  const fontRef = (f, script) => (f === '+mj' ? '+mj-' + (script || 'lt') : f === '+mn' ? '+mn-' + (script || 'lt') : f);
   function rPrXML(r, tag, ctx, design) {
     tag = tag || 'a:rPr';
-    const a = ['lang="en-US"'];
+    const a = [`lang="${X(textLang)}"`].concat(/^(ja|ko|zh)/i.test(textLang) ? ['altLang="en-US"'] : []);
     if (r.sz) a.push(`sz="${Math.round(r.sz * 100)}"`);
     if (r.b != null) a.push(`b="${r.b ? 1 : 0}"`);
     if (r.i != null) a.push(`i="${r.i ? 1 : 0}"`);
@@ -141,7 +143,10 @@
     if (r.shd && r.shdX) kids += shadowXML(r.shdX, design);
     else if (r.shd) kids += `<a:effectLst><a:outerShdw blurRad="38100" dist="38100" dir="2700000" algn="tl"><a:srgbClr val="000000"><a:alpha val="43137"/></a:srgbClr></a:outerShdw></a:effectLst>`;
     if (r.hl) kids += `<a:highlight>${clr(r.hl, null, design)}</a:highlight>`;
-    if (r.font) { const f = X(fontRef(r.font)); kids += `<a:latin typeface="${f}"/><a:ea typeface="${f}"/><a:cs typeface="${f}"/>`; }
+    /* the Latin font for letters and complex scripts; East Asian characters keep their own font (a:ea) */
+    if (r.font) kids += `<a:latin typeface="${X(fontRef(r.font))}"/>`;
+    if (r.fontEA) kids += `<a:ea typeface="${X(r.fontEA)}"/>`;
+    if (r.font) kids += `<a:cs typeface="${X(fontRef(r.font, 'cs'))}"/>`;
     if (r.link && ctx && tag === 'a:rPr') kids += hlinkXML(r.link, ctx);
     const xml = kids ? `<${tag} ${a.join(' ')}>${kids}</${tag}>` : `<${tag} ${a.join(' ')}/>`;
     return L.properties.text(r, ctx, xml, 'run', tag);
@@ -158,7 +163,7 @@
     const jump = { next: 'nextslide', prev: 'previousslide', first: 'firstslide', last: 'lastslide', lastViewed: 'lastslideviewed', end: 'endshow' }[link.action];
     return jump ? `<${tag} r:id="" action="ppaction://hlinkshowjump?jump=${jump}"/>` : '';
   }
-  function buXML(bu, design) {
+  function buXML(bu, design, ctx) {
     if (!bu) return '';
     let x = '';
     if (bu.c) x += `<a:buClr>${clr(bu.c, null, design)}</a:buClr>`;
@@ -166,6 +171,7 @@
     if (bu.t === 'none') return x + '<a:buNone/>';
     if (bu.t === 'num') return x + (bu.font ? `<a:buFont typeface="${X(bu.font)}"/>` : '<a:buFont typeface="+mj-lt"/>') + `<a:buAutoNum type="${bu.scheme || 'arabicPeriod'}"${bu.start && bu.start !== 1 ? ` startAt="${bu.start}"` : ''}/>`;
     if (bu.t === 'char') return x + `<a:buFont typeface="${X(bu.font || 'Arial')}"/><a:buChar char="${X(bu.ch || '•')}"/>`;
+    if (bu.t === 'blip') { const rid = ctx && ctx.media ? ctx.media(bu.media) : null; return x + (rid ? `<a:buBlip><a:blip r:embed="${rid}"/></a:buBlip>` : '<a:buFont typeface="Arial"/><a:buChar char="■"/>'); }
     return x;
   }
   const spc = (s, tag) => (s ? (s.pts != null ? `<${tag}><a:spcPts val="${Math.round(s.pts * 100)}"/></${tag}>` : `<${tag}><a:spcPct val="${pct(s.pct)}"/></${tag}>`) : '');
@@ -176,7 +182,7 @@
     if (lvl) a.push(`lvl="${lvl}"`);
     if (pp.indent != null) a.push(`indent="${emu(pp.indent)}"`);
     if (pp.algn) a.push(`algn="${pp.algn}"`);
-    let kids = spc(pp.lnSpc, 'a:lnSpc') + spc(pp.spcBef, 'a:spcBef') + spc(pp.spcAft, 'a:spcAft') + buXML(pp.bu, design);
+    let kids = spc(pp.lnSpc, 'a:lnSpc') + spc(pp.spcBef, 'a:spcBef') + spc(pp.spcAft, 'a:spcAft') + buXML(pp.bu, design, ctx);
     if (withDefRPr && pp.rPr && Object.keys(pp.rPr).length) kids += rPrXML(pp.rPr, 'a:defRPr', ctx, design);
     const xml = !a.length && !kids ? '' : kids ? `<${tag}${a.length ? ' ' + a.join(' ') : ''}>${kids}</${tag}>` : `<${tag} ${a.join(' ')}/>`;
     return L.properties.text(pp, ctx, xml, 'para', tag, lvl);
@@ -193,6 +199,7 @@
       x += pPrXML(p.pp || {}, 'a:pPr', p.lvl || 0, ctx, design, false) || '';
       for (const r of p.rs) {
         const props = L.txt.runProps(r);
+        if (r.fld === 'math' && r.keep?.math) { x += L.properties.emit(r.keep.math, ctx) || `<a:r>${rPrXML(props, 'a:rPr', ctx, design)}<a:t>${X(r.t || '')}</a:t></a:r>`; continue; }
         if (r.fld) { x += `<a:fld id="${ctx.fieldId ? ctx.fieldId() : K.guid()}" type="${X(r.fld)}">${rPrXML(props, 'a:rPr', ctx, design)}<a:t>${X(r.t || '')}</a:t></a:fld>`; continue; }
         const parts = String(r.t).split('\n');
         parts.forEach((t, i) => {
@@ -215,9 +222,10 @@
     if (tx.vert) a.push(`vert="${tx.vert}"`);
     if (tx.rot) a.push(`rot="${Math.round(tx.rot * 60000)}"`);
     if (tx.cols > 1) a.push(`numCol="${tx.cols}" spcCol="${emu(tx.colGap || 0)}"`);
+    else if (tx.cols === 1) a.push('numCol="1"');
     if (extra && extra.attrs) a.push(extra.attrs);
     a.push('rtlCol="0"');
-    let kids = extra && extra.warp ? extra.warp : '';
+    let kids = extra && extra.warp ? extra.warp : tx.warp ? `<a:prstTxWarp prst="${X(tx.warp)}"><a:avLst>${Object.entries(tx.warpAdj || {}).map(([k, v]) => `<a:gd name="${X(k)}" fmla="val ${Math.round(v)}"/>`).join('')}</a:avLst></a:prstTxWarp>` : '';
     if (tx.autofit === 'shape') kids += '<a:spAutoFit/>';
     else if (tx.autofit === 'norm') kids += tx.fontScale && tx.fontScale < 1 ? `<a:normAutofit fontScale="${Math.round(tx.fontScale * 100000)}"${tx.lnSpcRed ? ` lnSpcReduction="${Math.round(tx.lnSpcRed * 100000)}"` : ''}/>` : '<a:normAutofit/>';
     return `<a:bodyPr ${a.join(' ')}>${kids}</a:bodyPr>`;
@@ -310,9 +318,10 @@
   }
   function tableXML(sh, id, ctx, design) {
     const t = sh.tbl;
-    const grid = t.cols.map((w) => `<a:gridCol w="${emu(w)}"/>`).join('');
+    const size = (v, original) => original && v === original.pt ? original.emu : emu(v);
+    const grid = t.cols.map((w, i) => `<a:gridCol w="${size(w, t.keep?.gridWidths?.[i])}"/>`).join('');
     const bd = (b, tag) => lineXML(b && b.c && b.t !== 'none' ? b : { t: 'none', w: 1 }, design, tag);
-    const rows = t.rows.map((r) => `<a:tr h="${emu(r.h)}">` + r.cells.map((c) => {
+    const rows = t.rows.map((r) => `<a:tr h="${size(r.h, r.keep?.height)}">` + r.cells.map((c) => {
       const a = [];
       if (c.gs > 1) a.push(`gridSpan="${c.gs}"`);
       if (c.rs > 1) a.push(`rowSpan="${c.rs}"`);
@@ -321,10 +330,13 @@
       const tx = c.tx || L.txt.body();
       const ins = tx.ins || [7.2, 3.6, 7.2, 3.6];
       const ps = tx.ps && tx.ps.length ? tx.ps : [L.txt.para('')];
-      const tcPr = `<a:tcPr marL="${emu(ins[0])}" marR="${emu(ins[2])}" marT="${emu(ins[1])}" marB="${emu(ins[3])}" anchor="${tx.anchor || 't'}">${bd(c.bd && c.bd.l, 'a:lnL')}${bd(c.bd && c.bd.r, 'a:lnR')}${bd(c.bd && c.bd.t, 'a:lnT')}${bd(c.bd && c.bd.b, 'a:lnB')}${fillXML(c.fill || { t: 'none' }, ctx, design) || '<a:noFill/>'}</a:tcPr>`;
-      return `<a:tc${a.length ? ' ' + a.join(' ') : ''}><a:txBody><a:bodyPr/>${lstStyleXML(null)}${parasXML(ps, ctx, design)}</a:txBody>${tcPr}</a:tc>`;
+      const tcPr = `<a:tcPr marL="${emu(ins[0])}" marR="${emu(ins[2])}" marT="${emu(ins[1])}" marB="${emu(ins[3])}" anchor="${tx.anchor || 't'}"${tx.vert ? ` vert="${X(tx.vert)}"` : ''}>${bd(c.bd && c.bd.l, 'a:lnL')}${bd(c.bd && c.bd.r, 'a:lnR')}${bd(c.bd && c.bd.t, 'a:lnT')}${bd(c.bd && c.bd.b, 'a:lnB')}${fillXML(c.fill || { t: 'none' }, ctx, design) || '<a:noFill/>'}</a:tcPr>`;
+      return `<a:tc${a.length ? ' ' + a.join(' ') : ''}><a:txBody><a:bodyPr/>${lstStyleXML(null)}${parasXML(ps, ctx, design)}</a:txBody>${L.properties.cell(c, ctx, tcPr)}</a:tc>`;
     }).join('') + '</a:tr>').join('');
-    return `<p:graphicFrame><p:nvGraphicFramePr>${cNvPr(id, sh, ctx)}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>${phXML(sh.ph)}</p:nvGraphicFramePr>${xfrm(sh, 'p:xfrm')}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="${t.firstRow ? 1 : 0}" bandRow="${t.bandRow ? 1 : 0}"/><a:tblGrid>${grid}</a:tblGrid>${rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+    const styleId = ctx.writer?.tableStyleIds?.get(t) || t.styleId;
+    const flags = ['firstRow', 'lastRow', 'firstCol', 'lastCol', 'bandRow', 'bandCol', 'rtl'].filter(k => t[k] != null).map(k => ` ${k}="${t[k] ? 1 : 0}"`).join('');
+    const tblPr = L.properties.table(t, ctx, `<a:tblPr${flags}>${styleId ? `<a:tableStyleId>${X(styleId)}</a:tableStyleId>` : ''}</a:tblPr>`);
+    return `<p:graphicFrame><p:nvGraphicFramePr>${cNvPr(id, sh, ctx)}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>${phXML(sh.ph)}</p:nvGraphicFramePr>${xfrm(sh, 'p:xfrm')}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>${tblPr}<a:tblGrid>${grid}</a:tblGrid>${rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
   }
   function wordartXML(sh, id, ctx, design) {
     const wa = sh.wa || {};
@@ -379,7 +391,7 @@
       /* the drawing is a part of its own: picture fills and text links (relationships of the slide) are not written in it */
       let kf = k.fill;
       if (kf && !['solid', 'grad', 'none', 'patt'].includes(kf.t)) {
-        ctx.writer.loss({ id: 'smartart-fill:' + sh.id + ':' + i, what: 'A picture fill on a shape of this IntelliArt is saved as the diagram\'s colour.', where: sh.name || ctx.part, place: ctx.place, action: 'conversion', notify: true });
+        ctx.writer.loss({ id: 'smartart-fill:' + sh.id + ':' + i, what: L.N('A picture fill on a shape of this IntelliArt is saved as the diagram\'s colour.'), where: sh.name || ctx.part, place: ctx.place, action: 'conversion', notify: true });
         kf = { t: 'solid', c: 'accent1', a: 1 };
       }
       const fill = kf ? fillXML(kf, ctx, design) : '';
@@ -666,7 +678,9 @@
   function themeXML(d, name) {
     const c = d.colors;
     const sc = (k) => `<a:${k}><a:srgbClr val="${(c[k] || '#000000').replace('#', '').toUpperCase()}"/></a:${k}>`;
-    const fnt = (f) => `<a:latin typeface="${X(f)}"/><a:ea typeface=""/><a:cs typeface=""/>`;
+    /* the East Asian font as the theme's font for the script of the presentation's language, as PowerPoint writes it */
+    const script = /^ja/i.test(textLang) ? 'Jpan' : /^ko/i.test(textLang) ? 'Hang' : /^zh-(cn|sg)/i.test(textLang) ? 'Hans' : /^zh/i.test(textLang) ? 'Hant' : null;
+    const fnt = (f, ea) => `<a:latin typeface="${X(f)}"/><a:ea typeface=""/><a:cs typeface=""/>` + (script && ea ? `<a:font script="${script}" typeface="${X(ea)}"/>` : '');
     const ph = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
     const ln = (w) => `<a:ln w="${w}" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:prstDash val="solid"/></a:ln>`;
     /* the style matrix of L.model.FMT */
@@ -674,7 +688,7 @@
     const fills = FMT.fills.map((g) => (!g ? ph : `<a:gradFill rotWithShape="1"><a:gsLst>${g.map(([p, mods]) => `<a:gs pos="${Math.round(p * 100000)}"><a:schemeClr val="phClr">${mods.map(([n, v]) => `<a:${n} val="${v}"/>`).join('')}</a:schemeClr></a:gs>`).join('')}</a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>`)).join('');
     const effects = FMT.effects.map((e) => `<a:effectStyle><a:effectLst><a:outerShdw blurRad="${emu(e.blur)}" dist="${emu(e.dist)}" dir="5400000" algn="ctr" rotWithShape="0"><a:srgbClr val="000000"><a:alpha val="${Math.round(e.a * 100000)}"/></a:srgbClr></a:outerShdw></a:effectLst></a:effectStyle>`).join('');
     return HEAD + `<a:theme xmlns:a="${NS_A}" name="${X(name || d.name)}"><a:themeElements><a:clrScheme name="${X(d.name)}">${['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'].map(sc).join('')}</a:clrScheme>` +
-      `<a:fontScheme name="${X(d.name)}"><a:majorFont>${fnt(d.fonts.major || 'Arial')}</a:majorFont><a:minorFont>${fnt(d.fonts.minor || 'Arial')}</a:minorFont></a:fontScheme>` +
+      `<a:fontScheme name="${X(d.name)}"><a:majorFont>${fnt(d.fonts.major || 'Arial', d.fonts.majorEA)}</a:majorFont><a:minorFont>${fnt(d.fonts.minor || 'Arial', d.fonts.minorEA)}</a:minorFont></a:fontScheme>` +
       `<a:fmtScheme name="Office"><a:fillStyleLst>${fills}</a:fillStyleLst><a:lnStyleLst>${FMT.lines.map((w) => ln(emu(w))).join('')}</a:lnStyleLst><a:effectStyleLst>${effects}</a:effectStyleLst><a:bgFillStyleLst>${ph}${ph}${ph}</a:bgFillStyleLst></a:fmtScheme>` +
       `</a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`;
   }
@@ -742,7 +756,7 @@
     return HEAD + `<p:notesMaster ${NSDECL}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>${GRP}${img}${body}</p:spTree></p:cSld>${CLRMAP}<p:notesStyle>${lvl}</p:notesStyle></p:notesMaster>`;
   }
   function notesXML(pres, text) {
-    const paras = String(text).split('\n').map((t) => (t ? `<a:p><a:r><a:rPr lang="en-US" dirty="0"/><a:t>${X(t)}</a:t></a:r></a:p>` : '<a:p><a:endParaRPr lang="en-US" dirty="0"/></a:p>')).join('');
+    const paras = String(text).split('\n').map((t) => (t ? `<a:p><a:r><a:rPr lang="${X(textLang)}" dirty="0"/><a:t>${X(t)}</a:t></a:r></a:p>` : `<a:p><a:endParaRPr lang="${X(textLang)}" dirty="0"/></a:p>`)).join('');
     return HEAD + `<p:notes ${NSDECL}><p:cSld><p:spTree>${GRP}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>${paras || '<a:p><a:endParaRPr lang="en-US"/></a:p>'}</p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
   }
 
@@ -771,6 +785,7 @@
   async function write(pres, opts) {
     opts = opts || {};
     const format = K.format(pres, opts.format, 'pptx'), pack = L.preserve.begin(pres, format), writer = pack.writer;
+    textLang = pres.lang || 'en-US';
     const freshName = (dir, base, ext) => pack.use(writer.name(dir, base, ext));
     const files = [];
     const add = (name, data) => files.push({ name, data });
@@ -779,6 +794,7 @@
     const mainCT = format.contentType;
     const presRels = pack.rels('ppt/presentation.xml');
     const frames = L.frames.prepare(pres, writer);
+    const tableStyles = L.properties.prepareTables(pres, pack);
     const mediaMap = new Map(); /* media id → {name} */
     let chartN = 0;
     const charts = [];
@@ -810,15 +826,21 @@
     /* media must be resolved synchronously during XML generation, so preload */
     const usedMedia = new Set();
     const scanFill = (f) => { if (f && f.t === 'img' && f.media) usedMedia.add(f.media); };
+    /* picture bullets, wherever text styles keep them (paragraphs, list styles, a master's text styles) */
+    const scanBullets = (o, depth = 0) => {
+      if (!o || typeof o !== 'object' || depth > 12) return;
+      if (o.t === 'blip' && o.media) { usedMedia.add(o.media); return; }
+      for (const k in o) if (k !== 'keep') scanBullets(o[k], depth + 1);
+    };
     const scanShape = (s) => {
       if (s.type === 'image' && s.media) usedMedia.add(s.media);
       if (s.type === 'image' && s.svgMedia) usedMedia.add(s.svgMedia);
-      scanFill(s.fill);
-      if (s.tbl) s.tbl.rows.forEach((r) => r.cells.forEach((c) => scanFill(c.fill)));
+      scanFill(s.fill); scanBullets(s.tx);
+      if (s.tbl) s.tbl.rows.forEach((r) => r.cells.forEach((c) => { scanFill(c.fill); scanBullets(c.tx); }));
       if (s.kids) s.kids.forEach(scanShape);
     };
     for (const s of allSlides) { scanFill(s.bg); s.shapes.forEach(scanShape); }
-    for (const id of designIds) { const d = pres.designs[id]; if (!d) continue; scanFill(d.bg); scanFill(d.titleBg); (d.deco || []).forEach(scanShape); (d.titleDeco || []).forEach(scanShape); if (d.layoutDecos) Object.values(d.layoutDecos).forEach((a) => a.forEach(scanShape)); if (d.layoutBgs) Object.values(d.layoutBgs).forEach(scanFill); }
+    for (const id of designIds) { const d = pres.designs[id]; if (!d) continue; scanBullets(d.tx); scanFill(d.bg); scanFill(d.titleBg); (d.deco || []).forEach(scanShape); (d.titleDeco || []).forEach(scanShape); if (d.layoutDecos) Object.values(d.layoutDecos).forEach((a) => a.forEach(scanShape)); if (d.layoutBgs) Object.values(d.layoutBgs).forEach(scanFill); }
     const preloaded = new Map();
     for (const id of usedMedia) preloaded.set(id, await mediaBytes(id));
     const mediaSync = (rels, owner = rels.base || 'ppt/slides/slide1.xml') => (id) => {
@@ -990,7 +1012,7 @@
       if (rootClash) rootId = writer.ids.fresh(part, 'shape');
       const idMap = new Map();
       const ctx = {
-        writer, frames, part, place: 'Slide ' + n, rels: sRels, media: mediaSync(sRels, part), svg: svgSync(sRels, part), slideIndex, fieldId: fieldIds(part),
+        writer, frames, part, place: L.t('Slide {0}', n), rels: sRels, media: mediaSync(sRels, part), svg: svgSync(sRels, part), slideIndex, fieldId: fieldIds(part),
         slideTarget: index => K.relative(part, slideParts[index]),
         nextId: (mid) => {
           if (idMap.has(mid)) return idMap.get(mid);
@@ -1029,7 +1051,7 @@
       const attrs = [];
       if (s.hidden) attrs.push('show="0"');
       if (s.hideMaster) attrs.push('showMasterSp="0"');
-      const xml = L.properties.finishSlide(s, ctx, HEAD + `<p:sld ${NSDECL}${attrs.length ? ' ' + attrs.join(' ') : ''}><p:cSld>${s.bg ? bgXML(s.bg, ctx, d) : ''}<p:spTree>${GRP.replace('id="1"', 'id="' + rootId + '"')}${tree}</p:spTree>${comments.creation}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transition}${timing}${comments.ext}</p:sld>`);
+      const xml = L.properties.finishSlide(s, ctx, HEAD + `<p:sld ${NSDECL}${attrs.length ? ' ' + attrs.join(' ') : ''}><p:cSld>${s.bg ? bgXML(s.bg, ctx, d) : ''}<p:spTree>${GRP.replace('id="1"', 'id="' + rootId + '"')}${tree}</p:spTree>${ctx.controls?.length ? '<p:controls>' + ctx.controls.join('') + '</p:controls>' : ''}${comments.creation}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transition}${timing}${comments.ext}</p:sld>`);
       if (s.notes && s.notes.trim() || s.keep?.notes) {
         if (s.keep?.copy && s.keep.notes?.text === s.notes && pres.pkg?.has(s.keep.notes.part)) {
           const target = pack.part(`ppt/notesSlides/notesSlide${n}.xml`);
@@ -1090,16 +1112,16 @@
     presRels.add(RT('tableStyles'), 'tableStyles.xml');
     const sizeType = { '720x540': 'screen4x3', '720x405': 'screen16x9', '720x450': 'screen16x10', '780x540': 'A4', '810x540': '35mm', '576x72': 'banner' }[`${Math.round(pres.W)}x${Math.round(pres.H)}`] || 'custom';
     const defStyle = levelsXML(L.model.DEFAULT_TX.other, { rels: presRels, media: () => null }, pres.designs[designIds[0]]);
-    const presXML = HEAD + `<p:presentation ${NSDECL} saveSubsetFonts="1"${pres.firstNum && pres.firstNum !== 1 ? ` firstSlideNum="${pres.firstNum}"` : ''}><p:sldMasterIdLst>${masterIdList.map((m) => `<p:sldMasterId id="${m.id}" r:id="${m.rid}"/>`).join('')}</p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id="${notesMasterRid}"/></p:notesMasterIdLst>${sldIds.length ? `<p:sldIdLst>${sldIds.map((s) => `<p:sldId id="${s.id}" r:id="${s.rid}"/>`).join('')}</p:sldIdLst>` : ''}<p:sldSz cx="${emu(pres.W)}" cy="${emu(pres.H)}"${sizeType !== 'custom' ? ` type="${sizeType}"` : ''}/><p:notesSz cx="6858000" cy="9144000"/><p:defaultTextStyle><a:defPPr><a:defRPr lang="en-US"/></a:defPPr>${defStyle}</p:defaultTextStyle></p:presentation>`;
+    const presXML = HEAD + `<p:presentation ${NSDECL} saveSubsetFonts="1"${pres.firstNum && pres.firstNum !== 1 ? ` firstSlideNum="${pres.firstNum}"` : ''}><p:sldMasterIdLst>${masterIdList.map((m) => `<p:sldMasterId id="${m.id}" r:id="${m.rid}"/>`).join('')}</p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id="${notesMasterRid}"/></p:notesMasterIdLst>${sldIds.length ? `<p:sldIdLst>${sldIds.map((s) => `<p:sldId id="${s.id}" r:id="${s.rid}"/>`).join('')}</p:sldIdLst>` : ''}<p:sldSz cx="${emu(pres.W)}" cy="${emu(pres.H)}"${sizeType !== 'custom' ? ` type="${sizeType}"` : ''}/><p:notesSz cx="6858000" cy="9144000"/><p:defaultTextStyle><a:defPPr><a:defRPr lang="${X(textLang)}"/></a:defPPr>${defStyle}</p:defaultTextStyle></p:presentation>`;
     add('ppt/presentation.xml', presXML);
     add('ppt/_rels/presentation.xml.rels', presRels.xml());
     overrides.unshift(['/ppt/presentation.xml', mainCT]);
     const sh = pres.show || {};
-    add('ppt/presProps.xml', HEAD + `<p:presentationPr ${NSDECL}><p:showPr${sh.loop ? ' loop="1"' : ''} showNarration="1"${sh.noAnim ? ' showAnimation="0"' : ''}${sh.useTimings === false ? ' useTimings="0"' : ''}>${sh.kiosk ? '<p:kiosk/>' : '<p:present/>'}${sh.from && sh.to ? `<p:sldRg st="${sh.from}" end="${sh.to}"/>` : '<p:sldAll/>'}<p:penClr>${clr(sh.penColor || '#FF0000')}</p:penClr></p:showPr></p:presentationPr>`);
+    add('ppt/presProps.xml', HEAD + `<p:presentationPr ${NSDECL}><p:showPr${sh.loop ? ' loop="1"' : ''} showNarration="1"${sh.noAnim ? ' showAnimation="0"' : ''}${sh.useTimings === false ? ' useTimings="0"' : ''}>${sh.kiosk ? '<p:kiosk/>' : '<p:present/>'}${sh.from && sh.to ? `<p:sldRg st="${sh.from}" end="${sh.to}"/>` : '<p:sldAll/>'}<p:penClr>${!sh.penColor || /^#FF0000$/i.test(sh.penColor) ? '<a:prstClr val="red"/>' : clr(sh.penColor)}</p:penClr></p:showPr></p:presentationPr>`);
     overrides.push(['/ppt/presProps.xml', CT.presProps]);
     add('ppt/viewProps.xml', HEAD + `<p:viewPr ${NSDECL}><p:normalViewPr><p:restoredLeft sz="15620"/><p:restoredTop sz="94660"/></p:normalViewPr><p:gridSpacing cx="76200" cy="76200"/></p:viewPr>`);
     overrides.push(['/ppt/viewProps.xml', CT.viewProps]);
-    add('ppt/tableStyles.xml', HEAD + `<a:tblStyleLst xmlns:a="${NS_A}" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"/>`);
+    add('ppt/tableStyles.xml', tableStyles || HEAD + `<a:tblStyleLst xmlns:a="${NS_A}" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"/>`);
     overrides.push(['/ppt/tableStyles.xml', CT.tableStyles]);
 
     /* document properties */
@@ -1109,7 +1131,7 @@
     overrides.push(['/docProps/core.xml', CT.core]);
     const words = allSlides.reduce((a, s) => a + (L.model.allText(s).match(/\S+/g) || []).length, 0);
     const fmtName = (L.model.SLIDE_SIZES.find((z) => z.w === pres.W && z.h === pres.H) || { name: 'Custom' }).name;
-    add('docProps/app.xml', HEAD + `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><TotalTime>0</TotalTime><Words>${words}</Words><Application>Lectern 2003 Web Edition</Application><PresentationFormat>${X(fmtName)}</PresentationFormat><Paragraphs>0</Paragraphs><Slides>${allSlides.length}</Slides><Notes>${allSlides.filter((s) => s.notes && s.notes.trim()).length}</Notes><HiddenSlides>${allSlides.filter((s) => s.hidden).length}</HiddenSlides><MMClips>0</MMClips><ScaleCrop>false</ScaleCrop><Company>${X(p.company || '')}</Company><LinksUpToDate>false</LinksUpToDate><SharedDoc>false</SharedDoc><HyperlinksChanged>false</HyperlinksChanged><AppVersion>11.0000</AppVersion></Properties>`);
+    add('docProps/app.xml', HEAD + `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><TotalTime>0</TotalTime><Words>${words}</Words><Application>Lectern Web Edition</Application><PresentationFormat>${X(fmtName)}</PresentationFormat><Paragraphs>0</Paragraphs><Slides>${allSlides.length}</Slides><Notes>${allSlides.filter((s) => s.notes && s.notes.trim()).length}</Notes><HiddenSlides>${allSlides.filter((s) => s.hidden).length}</HiddenSlides><MMClips>0</MMClips><ScaleCrop>false</ScaleCrop><Company>${X(p.company || '')}</Company><LinksUpToDate>false</LinksUpToDate><SharedDoc>false</SharedDoc><HyperlinksChanged>false</HyperlinksChanged><AppVersion>11.0000</AppVersion></Properties>`);
     overrides.push(['/docProps/app.xml', CT.app]);
 
     const rootRels = pack.rels('');
@@ -1126,6 +1148,7 @@
     const types = new Map(overrides.map(([name, type]) => [name.slice(1), type]));
     for (const file of files) pack.put(file.name, file.data, types.get(file.name) || defaults.get(file.name.split('.').pop()));
     const result = pack.finish();
+    L.frames.reportConversions(writer);
     const blob = await L.zip.write(result.files, mime);
     blob.dropped = result.dropped;
     /* a password to open: the package is encrypted (AES-256) inside a compound file, as PowerPoint 2013 and later do */
