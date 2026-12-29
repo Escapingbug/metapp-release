@@ -8,8 +8,8 @@
   "dockerZip": "https://github.com/Escapingbug/metapp-release/releases/download/metapp-nas-gateway-v0.1.0.0021/metapp-nas-gateway-0.1.0.0021-amd64.zip",
   "dockerZipSha256": "d6c24c8c19c5b404a9584273e3746b43aadc205845ffc134366c7c06f7499c27",
   "shape": "Static Pages frontend; NAS Gateway only; existing Matrix account; fresh independent data/files; no public Gateway ports.",
-  "frontendSourceRevision": "16f718e7ae2420bf47471cef615a8f44e383ddb8",
-  "frontendBuildVersion": "20261223.034451-16f718e",
+  "frontendSourceRevision": "6455d9308edd7a4d17a2ae7b006a0eda65d6b25d",
+  "frontendBuildVersion": "20261229.094949-6455d93",
   "browserApplicationId": "metapp",
   "gatewayProgramSha256": "570b202b4f0d77cf98fbebace1fd2e2febeb6525df1c90dadcb4a79d5d30b82c",
   "onlineUpdates": true,
@@ -18,8 +18,9 @@
   "malinkMainCommit": "f15a2cc1976b05d2a49cd99ce7fca1bd936c117a",
   "malinkIntegrationCommit": "7af6700b429688b22478bea4784508dd77ca40f6",
   "freshInstallRequiredFromV1": true,
-  "frontendMalinkIntegrationCommit": "343ffd75960217d68124299f10c6665940e1c3a3",
-  "gatewayStableRelease": "metapp-gateway-0.1.0.0032-amd64",
-  "gatewayStableSourceRevision": "16f718e7ae2420bf47471cef615a8f44e383ddb8",
-  "gatewayStableMalinkSdkCommit": "f216adce596c9e36abb2400920b2b89b4b369594"
+  "frontendMalinkIntegrationCommit": "92c6d7d37e940c37a7bc3a267555b5fa8a7c931b",
+  "gatewayStableRelease": "metapp-gateway-0.1.0.0033-amd64",
+  "gatewayStableSourceRevision": "6455d9308edd7a4d17a2ae7b006a0eda65d6b25d",
+  "gatewayStableMalinkSdkCommit": "3d8bbd986510facb5b383d2d9ac50f896102e977",
+  "gatewayStableMalinkMainCommit": "30f687220a2f86f83564971fef7503154fad5d80"
 }
