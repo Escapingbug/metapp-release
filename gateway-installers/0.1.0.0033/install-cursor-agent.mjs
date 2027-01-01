@@ -15,7 +15,14 @@ const action = process.argv[2] ?? 'install';
 
 if (action === 'login') {
   if (!process.stdin.isTTY) throw new Error('请在 workstation 的交互终端配置 Cursor API Key');
-  const key = execFileSync('bash', ['-c', 'IFS= read -rs -p "Cursor API Key: " key && printf "%s" "$key"'], {
+  const readKey = `terminal_state=$(stty -g) || exit 1
+    trap 'stty "$terminal_state"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    stty -echo || exit 1
+    printf 'Cursor API Key: ' >&2
+    IFS= read -r key && printf '%s' "$key"`;
+  const key = execFileSync('bash', ['-c', readKey], {
     encoding: 'utf8', stdio: ['inherit', 'pipe', 'inherit'],
   }).trim();
   console.log();
