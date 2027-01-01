@@ -19,9 +19,16 @@
 
 ## 后续更新
 
-当前 Gateway 稳定版为 [0.1.0.0033](https://github.com/Escapingbug/metapp-release/releases/tag/metapp-nas-gateway-v0.1.0.0033)。
+当前 Gateway 稳定版为 [0.1.0.0034](https://github.com/Escapingbug/metapp-release/releases/tag/metapp-nas-gateway-v0.1.0.0034)。
 
-Gateway `0027` 支持在网页的设备设置中准备并安装后续稳定版本。准备期间
+已安装 Cursor Agent 的用户升级到 0034 后，可在 workstation 容器终端执行以下两行。打开命令输出的链接登录 Cursor，保持终端开启直到提示保存成功。已通过 API Key 启动过 Cursor 的用户，切换账号后请重启容器刷新模型目录。
+
+```sh
+cd /data/gateway-runtime/current
+METAPP_HOME=/data/workstation node --import tsx app/apps/office-gateway/src/cursor-login.ts
+```
+
+Gateway 从 `0027` 起支持在网页的设备设置中准备并安装后续稳定版本。准备期间
 原 Gateway 继续工作。安装等当前任务结束后切换并检查连接。已安装 `0026`
 或更早版本的 Linux amd64 NAS，请在原 `workstation` 容器终端升级一次。
 [网页更新与首次升级命令](gateway/UPGRADE-WEB.md)

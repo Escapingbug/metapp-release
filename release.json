@@ -19,8 +19,8 @@
   "malinkIntegrationCommit": "7af6700b429688b22478bea4784508dd77ca40f6",
   "freshInstallRequiredFromV1": true,
   "frontendMalinkIntegrationCommit": "92c6d7d37e940c37a7bc3a267555b5fa8a7c931b",
-  "gatewayStableRelease": "metapp-gateway-0.1.0.0033-amd64",
-  "gatewayStableSourceRevision": "6455d9308edd7a4d17a2ae7b006a0eda65d6b25d",
+  "gatewayStableRelease": "metapp-gateway-0.1.0.0034-amd64",
+  "gatewayStableSourceRevision": "d5935ad11bacacd5fe8b507e00bca0cea1a727f6",
   "gatewayStableMalinkSdkCommit": "3d8bbd986510facb5b383d2d9ac50f896102e977",
   "gatewayStableMalinkMainCommit": "30f687220a2f86f83564971fef7503154fad5d80"
 }
