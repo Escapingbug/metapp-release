@@ -19,9 +19,9 @@
 
 ## 后续更新
 
-当前 Gateway 稳定版为 [0.1.0.0035](https://github.com/Escapingbug/metapp-release/releases/tag/metapp-nas-gateway-v0.1.0.0035)。
+当前 Gateway 稳定版为 [0.1.0.0036](https://github.com/Escapingbug/metapp-release/releases/tag/metapp-nas-gateway-v0.1.0.0036)。
 
-已安装 Cursor Agent 的用户升级到 0035 后，可在 workstation 容器终端执行以下两行。打开命令输出的链接登录 Cursor，保持终端开启直到提示保存成功。已通过 API Key 启动过 Cursor 的用户，切换账号后请重启容器刷新模型目录。
+已安装 Cursor Agent 的用户升级到 0035 或更高版本后，可在 workstation 容器终端执行以下两行。打开命令输出的链接登录 Cursor，保持终端开启直到提示保存成功。已通过 API Key 启动过 Cursor 的用户，切换账号后请重启容器刷新模型目录。
 
 ```sh
 cd /data/gateway-runtime/current
@@ -36,6 +36,8 @@ Gateway 从 `0027` 起支持在网页的设备设置中准备并安装后续稳�
 网页仍由 GitHub Pages 更新。在 App & help 的 Metapp 卡片检查并应用网页更新，无需先接受邀请。浏览器连接与 Malink 隔离，不复制或清除另一产品的登录。
 
 ## 我的资料
+
+网页与 Gateway 0036 配合使用时，已确认的工作簿按需传输。首次进入资料库只同步正式文件的目录，待确认的文件仍会准备对照附件。
 
 只有一个资料库，主要用于上传、查看、下载和确认。原文件自动脱敏后先显示对照，确认前不进入正式资料库或产生 NAS 文件／版本。NAS 文件只保存脱敏结果；Matrix 可保存加密原文，隐私映射加密保存，还原结果在 Gateway 内存中生成。
 
